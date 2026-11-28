@@ -74,14 +74,15 @@ internal static class FdaInvalidLeafPathRule
                 var operation = element.Attributes.GetValueOrDefault("operation");
                 if (operation is not { LocalName: "operation", NamespaceUri: "", IsDefault: false, Value: "new" or "append" or "replace" } ||
                     operation.ExplicitValue != operation.Value || leaf.Operation != operation.Value) continue;
-                ParsedXmlAttributeValue? href = null; var count = 0;
+                ParsedXmlAttributeValue? href = null; var count = 0; var operationCount = 0;
                 foreach (var attribute in element.Attributes.Values)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (work-- <= 0) { count = 0; break; }
+                    if (attribute.LocalName == "operation" && attribute.NamespaceUri.Length == 0) operationCount++;
                     if (attribute.LocalName == "href" && attribute.NamespaceUri == "http://www.w3c.org/1999/xlink") { href = attribute; count++; }
                 }
-                if (count != 1 || href is not { IsDefault: false, ExplicitValue: { } value } ||
+                if (operationCount != 1 || count != 1 || href is not { IsDefault: false, ExplicitValue: { } value } ||
                     value != href.Value || leaf.Href != value || !HasQualifiedDefect(value)) continue;
                 findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
                     "An explicitly supplied local leaf path contains a character prohibited by FDA 1102.",

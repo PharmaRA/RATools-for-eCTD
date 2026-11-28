@@ -120,8 +120,47 @@ public sealed class FdaInvalidLeafPathEvidenceTests
         Assert.Empty(FdaInvalidLeafPathRule.Inspect(fixture.Input, lifecycle, fixture.Context, 10, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task DuplicateOperationCannotAuthorizePathFinding(bool conflicting, bool independent)
+    {
+        var fixture = await Fixture("valid", duplicateOperation: conflicting ? "delete" : "new", independent: independent);
+        var check = Assert.Single(FdaInvalidLeafPathRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None));
+        Assert.Equal(independent ? CheckStatus.Fail : CheckStatus.NotEvaluated, check.Status);
+        Assert.Equal(independent ? 1 : 0, check.Findings.Count);
+        if (independent) Assert.Equal("independent", Assert.Single(check.Findings).Location.LeafId);
+        var reversed = await Fixture("valid", "m2/bad name.pdf#page=1", duplicateOperation: conflicting ? "delete" : "new",
+            independent: independent, independentFirst: true);
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var bounded = Assert.Single(FdaInvalidLeafPathRule.Inspect(reversed.Input, reversed.Lifecycle, reversed.Context, remaining, CancellationToken.None));
+            Assert.Equal(independent && remaining == 1 ? CheckStatus.Fail : CheckStatus.NotEvaluated, bounded.Status);
+            Assert.Equal(independent ? remaining : 0, bounded.Findings.Count);
+            if (bounded.Findings.Count > 0) Assert.Equal("independent", Assert.Single(bounded.Findings).Location.LeafId);
+        }
+    }
+
+    [Theory]
+    [InlineData("operation-missing-raw", CheckStatus.NotEvaluated)]
+    [InlineData("operation-normalized", CheckStatus.NotEvaluated)]
+    [InlineData("operation-wrong-name", CheckStatus.NotEvaluated)]
+    [InlineData("operation-wrong-namespace", CheckStatus.NotEvaluated)]
+    [InlineData("operation-other-namespace", CheckStatus.Fail)]
+    [InlineData("operation-default-duplicate", CheckStatus.NotEvaluated)]
+    public async Task OperationIdentityUsesRawExpandedNameEvidence(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario);
+        var check = Assert.Single(FdaInvalidLeafPathRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None));
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
     private sealed record FixtureData(Input Input, PackageLifecycleInspection Lifecycle, PackageStandardsContext Context);
-    private static async Task<FixtureData> Fixture(string scenario, string value = "m2/bad name.pdf")
+    private static async Task<FixtureData> Fixture(string scenario, string value = "m2/bad name.pdf", string? duplicateOperation = null,
+        bool independent = false, bool independentFirst = false)
     {
         var context = await Context.Value;
         var input = new Input(new() { MaxXmlNodes = scenario switch { "budget" => 1, "budget-short" => 10, "budget-exact" => 11, _ => 500000 }, MaxXmlDepth = scenario == "depth" ? 1 : 128 });
@@ -135,6 +174,13 @@ public sealed class FdaInvalidLeafPathEvidenceTests
         if (scenario != "missing-attribute") attributes.Add(new("xlink:href", "href", scenario == "wrong-attribute-namespace" ? "urn:other" : "http://www.w3c.org/1999/xlink",
             scenario == "normalized" ? "m2/good.pdf" : value, scenario == "default", 2, 20, scenario is "no-explicit" or "default" ? null : value));
         if (scenario == "duplicate-href") attributes.Add(attributes[1] with { Name = "link:href" });
+        if (duplicateOperation is not null) attributes.Add(attributes[0] with { Name = "alias-operation", Value = duplicateOperation, ExplicitValue = duplicateOperation });
+        if (scenario == "operation-missing-raw") attributes[0] = attributes[0] with { ExplicitValue = null };
+        if (scenario == "operation-normalized") attributes[0] = attributes[0] with { ExplicitValue = " new " };
+        if (scenario == "operation-wrong-name") attributes[0] = attributes[0] with { Name = "alias-operation" };
+        if (scenario == "operation-wrong-namespace") attributes[0] = attributes[0] with { NamespaceUri = "urn:other" };
+        if (scenario == "operation-other-namespace") attributes.Add(attributes[0] with { Name = "other:operation", NamespaceUri = "urn:other", Value = "delete", ExplicitValue = "delete" });
+        if (scenario == "operation-default-duplicate") attributes.Add(attributes[0] with { Name = "alias-operation", IsDefault = true, ExplicitValue = null });
         var elements = new List<ParsedXmlElement>
         {
             Element("/root", null, scenario == "wrong-root" ? "other" : profile.RootLocalName, scenario == "wrong-root-namespace" ? "urn:other" : profile.NamespaceUri),
@@ -148,6 +194,16 @@ public sealed class FdaInvalidLeafPathEvidenceTests
             scenario == "operation-conflict" ? "replace" : operation, null, scenario == "leaf-value-conflict" ? "other" : value, null, null, null, null, true, false,
             new("0001", scenario == "leaf-location" ? "0000/index.xml" : path, LeafId: "leaf", NodePath: "/root/m2/leaf"));
         var leaves = new List<ParsedPackageLeaf> { leaf };
+        if (independent)
+        {
+            const string independentPath = "/root/m2/independent";
+            elements.Add(Element(independentPath, "/root/m2", "leaf", attributes: [
+                new("operation", "operation", "", "new", false, 3, 1, "new"),
+                new("xlink:href", "href", "http://www.w3c.org/1999/xlink", value, false, 3, 20, value)]));
+            var independentLeaf = leaf with { NodePath = independentPath, Id = "independent", Operation = "new",
+                Location = leaf.Location with { NodePath = independentPath, LeafId = "independent" } };
+            if (independentFirst) leaves.Insert(0, independentLeaf); else leaves.Add(independentLeaf);
+        }
         if (scenario == "duplicate-leaf") leaves.Add(leaf);
         if (scenario == "unknown-after-fail") leaves.Add(leaf with { NodePath = "/missing", Location = leaf.Location with { NodePath = "/missing" } });
         var backbone = new ParsedBackbone(scenario == "historical-document" ? "0000/index.xml" : path,

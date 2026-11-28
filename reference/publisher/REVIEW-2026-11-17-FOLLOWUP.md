@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1102第四轮：重复操作属性不得授权路径检查（仍Partial，主代理限定只读自审及终态核对通过）。** 1038已提交`6172729`，1085起算口径依赖保留。1102在既有有界属性扫描中同时统计operation展开名称，重复/冲突操作不授权非delete范围，独立已知路径缺陷保留。原href唯一性、原文绑定、URI后缀/字符政策及精确工作预算不变。
+
+red四项全败；candidate七类 **309/309、0失败/跳过**（1102证据66含新增10、真实路径55、1038 Scope56、XML42、区域50、文件28、交付12），覆盖同值重复、new/delete冲突、独立路径前后顺序、零/一条finding额度、带片段路径、原文缺失/规范化、Name/命名空间与默认重复对照，既有精确工作预算保持。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1102-operation-conflict-candidate-20261128`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及顶层build/test退出0；两进程树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。6交付/直接依赖输入SHA绑定；manifest SHA`abf270b37d5f9a01f93d425ed9b12ade9bbc9fe274ab362686a42223e1717e3b`、TRX SHA`3700354fbb8d4efbebc0a29ca4552566aee4fa34e2dc33b77f70778645a89f11`；目录167条canonical SHA`35113d1656b49ba518b7f952abc732f2c5570c75f2cc25755ff809e928980e29`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1102-operation-conflict-*-20261128`和`backups/fda1102-operation-conflict-20261128/evidence/`，bin/obj仅回收。file-v118、PDF-validator-v50、PdfPig适配器v43，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。URI及历史等资格继续留队；下一按序1119/1130及后续可执行项。
+
 **FDA1038第三轮：原始操作属性证据门槛（仍Partial，主代理限定只读自审及终态核对通过）。** 5217已提交`af6ab3c`；返回队列前端，5/6/7既有业务资格依赖保留。1038要求operation按展开名称唯一、非默认，原始显式值/解析值/叶操作一致；属性枚举计入原工作预算，未知操作不隐藏独立确定错误。new和replace原语义、章节与主表单/附件边界不改。
 
 red五项2过3败，缺原文/规范化冲突/重复属性误Fail，显式与默认对照通过；candidate七类 **249/249、0失败/跳过**（Scope56含新增24、原1038为12、XML42、生命周期49、区域50、文件28、交付12）。覆盖new误Pass隔离、同值/异值重复、同名异命名空间、错误Name、原始/派生冲突、零/一条finding额度、两种观察顺序下独立错误保留及精确属性工作边界。主代理限定只读自审通过，无子代理，candidate即最终证据。
