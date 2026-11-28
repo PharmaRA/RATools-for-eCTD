@@ -1778,7 +1778,7 @@
           "tests/RATools.Tests/PackageValidation/FdaStfMultiSectionReferenceRuleTests.cs",
           "tests/RATools.Tests/PackageValidation/FdaChecksumAttributeInterruptionTests.cs"
         ],
-        "note": "Detects a single exact resolved STF path and capture identity referenced by current qualified owners in different standard SectionPaths. Equivalent hrefs converge, but identical hashes or Study IDs at different paths do not merge. Same-section different heading/extension instances and full Q&A60 section semantics remain unqualified. Final selected Windows regression 1073/1073 and bounded code/evidence review passed."
+        "note": "Detects a single exact resolved STF path and capture identity referenced by current qualified owners in different standard SectionPaths. Current owner ID, operation and href require unique expanded-name non-default original values agreeing with parsed values; missing or conflicting evidence cannot authorize comparison or delete exclusion. Independent qualified violations remain reportable. Equivalent hrefs converge, but identical hashes or Study IDs at different paths do not merge. Same-section different heading/extension instances and full Q&A60 section semantics remain unqualified. Latest seven-class Windows regression 276/276 including 73 cross-section cases (32 new raw-owner cases) and bounded main-agent read-only review passed without subagents; coverage remains Partial."
       }
     },
     {

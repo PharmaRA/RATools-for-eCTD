@@ -15,6 +15,94 @@ public sealed class FdaStfMultiSectionReferenceRuleTests
     private const string RuleId = "FDA47-1990";
 
     [Theory]
+    [InlineData("ID", "explicit", CheckStatus.Fail)]
+    [InlineData("ID", "missing-raw", CheckStatus.NotEvaluated)]
+    [InlineData("operation", "missing-raw", CheckStatus.NotEvaluated)]
+    [InlineData("href", "missing-raw", CheckStatus.NotEvaluated)]
+    [InlineData("ID", "conflict", CheckStatus.NotEvaluated)]
+    [InlineData("operation", "conflict", CheckStatus.NotEvaluated)]
+    [InlineData("href", "conflict", CheckStatus.NotEvaluated)]
+    [InlineData("operation", "default", CheckStatus.NotEvaluated)]
+    [InlineData("ID", "default", CheckStatus.NotEvaluated)]
+    [InlineData("href", "default", CheckStatus.NotEvaluated)]
+    [InlineData("ID", "duplicate", CheckStatus.NotEvaluated)]
+    [InlineData("operation", "duplicate", CheckStatus.NotEvaluated)]
+    [InlineData("href", "duplicate", CheckStatus.NotEvaluated)]
+    [InlineData("ID", "duplicate-default", CheckStatus.NotEvaluated)]
+    [InlineData("operation", "duplicate-default", CheckStatus.NotEvaluated)]
+    [InlineData("href", "duplicate-default", CheckStatus.NotEvaluated)]
+    [InlineData("ID", "foreign-duplicate", CheckStatus.Fail)]
+    [InlineData("operation", "foreign-duplicate", CheckStatus.Fail)]
+    [InlineData("href", "foreign-duplicate", CheckStatus.Fail)]
+    [InlineData("href", "alias", CheckStatus.Fail)]
+    public async Task CrossSectionOwnerRequiresOriginalAttributeEvidence(string attribute, string variant, CheckStatus expected)
+    {
+        var fixture = AlterOwner(await Fixture("cross-section"), attribute, variant);
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        Assert.Equal(CheckStatus.Pass, Assert.Single(xml.Backbones, b => b.Kind == BackboneKind.Ich).DtdStatus);
+        Assert.Equal(CheckStatus.Pass, Assert.Single(xml.StudyTaggingFiles.Documents).DtdStatus);
+        var check = Inspect(fixture)!;
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData("ID", "missing-raw", "owner", 1)]
+    [InlineData("operation", "missing-raw", "owner2", 1)]
+    [InlineData("href", "conflict", "owner2", 1)]
+    [InlineData("ID", "duplicate-default", "owner2", 1)]
+    [InlineData("href", "missing-raw", "second1", 1)]
+    [InlineData("operation", "conflict", "second2", 1)]
+    [InlineData("operation", "missing-raw", "owner2", 0)]
+    public async Task UnknownOwnerCannotHideIndependentCrossSectionReuse(string attribute, string variant, string ownerId, int budget)
+    {
+        var fixture = AlterOwner(await Fixture("two-files-cross"), attribute, variant, ownerId);
+        var check = Inspect(fixture, budget)!;
+        Assert.Equal(budget == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        if (budget == 0) Assert.Empty(check.Findings);
+        else Assert.Contains(Assert.Single(check.Findings).Location.Files!, file =>
+            file.LogicalPath == (ownerId.StartsWith("second", StringComparison.Ordinal) ? "0001/m4/study/stf-A.xml" : "0001/m4/study/stf-B.xml"));
+    }
+
+    [Theory]
+    [InlineData("single", "owner", "ID")]
+    [InlineData("single", "owner", "operation")]
+    [InlineData("single", "owner", "href")]
+    [InlineData("same-section", "owner2", "href")]
+    [InlineData("delete-second", "owner2", "operation")]
+    public async Task UnavailableOriginalOwnerCannotAuthorizePassOrDeleteExclusion(string scenario, string ownerId, string attribute)
+    {
+        var check = Inspect(AlterOwner(await Fixture(scenario), attribute, "missing-raw", ownerId))!;
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    private static FixtureData AlterOwner(FixtureData fixture, string attribute, string variant, string ownerId = "owner2")
+    {
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var index = Assert.Single(xml.Backbones, b => b.Kind == BackboneKind.Ich);
+        var owner = Assert.Single(index.Elements, element => element.Attribute("ID") == ownerId);
+        var original = Assert.Single(owner.Attributes.Values, value => value.LocalName == attribute);
+        var elements = index.Elements.Select(element => new ParsedXmlElement(element.NodePath, element.ParentPath,
+            element.Name, element.LocalName, element.NamespaceUri,
+            element.Attributes.Values.Select(value => element.Attribute("ID") == ownerId && value.LocalName == attribute ? value with
+            {
+                IsDefault = variant == "default",
+                Name = variant == "alias" ? "link:href" : value.Name,
+                ExplicitValue = variant switch { "missing-raw" or "default" => null, "conflict" => " " + value.Value + " ", _ => value.ExplicitValue }
+            } : value).Concat(element.NodePath == owner.NodePath && variant is "duplicate" or "duplicate-default" or "foreign-duplicate" ?
+                [original with { Name = "extra:" + attribute, IsDefault = variant == "duplicate-default",
+                    ExplicitValue = variant == "duplicate-default" ? null : original.ExplicitValue,
+                    NamespaceUri = variant == "foreign-duplicate" ? "urn:foreign" : original.NamespaceUri }] : []),
+            element.Children, element.Text, element.Location));
+        var changed = new ParsedBackbone(index.LogicalPath, index.ProfileSnapshotId, index.Kind, index.ReadComplete, index.DtdStatus,
+            index.DocumentTypeName, index.SystemIdentifier, index.PublicIdentifier, elements, index.Nodes, index.Leaves,
+            index.IdIndex.Values.SelectMany(ids => ids), index.ResolvedAssets);
+        return ReplaceXml(fixture, new(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, xml.LimitsDigest,
+            xml.Backbones.Select(b => b == index ? changed : b), xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles));
+    }
+
+    [Theory]
     [InlineData("single", CheckStatus.Pass)]
     [InlineData("same-section", CheckStatus.Pass)]
     [InlineData("cross-section", CheckStatus.Fail)]

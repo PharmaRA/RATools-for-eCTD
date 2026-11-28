@@ -3807,7 +3807,7 @@
       "requiredForReadiness": true,
       "allowsManualClosure": false,
       "implementationStatus": "Partial",
-      "implementationNote": "Detects a single resolved STF path and capture identity referenced in different standard SectionPaths. Equivalent hrefs converge, but equal hashes or Study IDs at different paths do not merge files. Same-section different heading/extension instances and full Q&A60 section semantics remain unqualified. Unknown references do not erase established cross-section failures.",
+      "implementationNote": "Detects a single resolved STF path and capture identity referenced in different standard SectionPaths. Current owner ID, operation and href require unique expanded-name, non-default original explicit values agreeing with parsed values; missing, normalized-away or conflicting evidence cannot authorize comparison or delete exclusion. Equivalent hrefs converge, but equal hashes or Study IDs at different paths do not merge files. Same-section different heading/extension instances and full Q&A60 section semantics remain unqualified. Unknown references do not erase established cross-section failures.",
       "positiveFixtures": ["tests/RATools.Tests/PackageValidation/FdaStfMultiSectionReferenceRuleTests.cs"],
       "negativeFixtures": ["tests/RATools.Tests/PackageValidation/FdaStfMultiSectionReferenceRuleTests.cs", "tests/RATools.Tests/PackageValidation/FdaChecksumAttributeInterruptionTests.cs"],
       "componentEvidence": ["src/RATools.Application/PackageValidation/FdaStfMultiSectionReferenceRule.cs", "src/RATools.Application/PackageValidation/PackageXmlIdentityInspector.cs"],

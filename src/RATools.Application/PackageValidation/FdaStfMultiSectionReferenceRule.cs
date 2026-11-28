@@ -176,7 +176,13 @@ internal static class FdaStfMultiSectionReferenceRule
         string? Explicit(ParsedXmlElement element, string name, string ns)
         {
             string? value = null; var count = 0;
-            foreach (var attribute in element.Attributes.Values) { Tick(); if (attribute.LocalName == name && attribute.NamespaceUri == ns && !attribute.IsDefault) { count++; value = attribute.Value; } }
+            foreach (var attribute in element.Attributes.Values)
+            {
+                Tick();
+                if (attribute.LocalName != name || attribute.NamespaceUri != ns) continue;
+                count++;
+                if (!attribute.IsDefault && attribute.ExplicitValue == attribute.Value) value = attribute.ExplicitValue;
+            }
             return count == 1 ? value : null;
         }
         void Tick() { cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) throw new SectionReferenceWorkLimitException(); }

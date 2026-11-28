@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1990第二轮：当前owner原始属性门槛（仍Partial，主代理限定只读自审及终态核对通过）。** 1985已提交`b931592`。1990在现有有界属性扫描内要求ID/operation/href展开名称唯一、非默认，原始显式值与解析值一致；重复默认属性也构成冲突，未知操作不授权delete排除。章节分组、路径身份、同章节不同实例解释及独立错误保留语义不变，无共享绑定器修改。
+
+red八项2过6败，三属性缺原文/规范化冲突误Fail，有效显式和默认操作对照通过；candidate七类 **276/276、0失败/跳过**（1990为73含新增32、STF绑定56、生命周期49、中断16、XML42、文件28、交付12）。覆盖同值/默认重复、同名异命名空间与href别名、两个STF不同观察顺序下独立违规、零/一条finding额度及未知owner不授权Pass/delete排除。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1990-raw-owner-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。7交付/直接依赖输入SHA绑定；manifest SHA`d0665141e823c19b8cf6413a0b9dc605cc332840b0edbf88b780196adee76b84`、TRX SHA`7f074aa87a732c1d2684e7a1ae88046a6cc3326a5d5bab301cb33d242a264fd2`；目录167条canonical SHA`9dfd95d2e4a25bef1e81a73dda4b4ac33147ae51beb9abcae71e22c3d0aa31b5`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1990-raw-owner-*-20261129`和`backups/fda1990-raw-owner-20261129/evidence/`，bin/obj仅回收。file-v133，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。同章节实例解释及2001/2021/2043历史申报见证等依赖留队；后续依固定顺序继续。
+
 **FDA1985第二轮：恢复STF研究标题元素检查（仍Partial，主代理限定只读自审及终态核对通过）。** 1969已提交`b553663`；1981仍缺可信预期STF角色声明。1985接入规则内局部完整恢复候选，验证生命周期/目标XML摘要、捕获SHA、实际根定位、固定DTD和唯一失败无根区域观察，隔离普通/恢复同路径冲突；继续要求双向根连通结构。缺研究标题本身可使DTD失败，不额外要求DTD Pass来掩盖已证明的缺失；文档标题不替代，恢复不授权整体Pass。
 
 red六项3过3败，完整恢复STF缺标题、无标识节点、仅文档标题均漏报NE，已有/空标题及尾损三个NE对照通过；candidate八类 **495/495、0失败/跳过**（标题95含新增48、1969为113、1901为134、STF读取55、中断16、XML42、文件28、交付12）。覆盖身份拒绝、重复/跨集合冲突、反向未列/缺元素/自环标题结构、独立普通缺失、空白/重复/截断边界、finding额度、取消和精确工作边界。主代理限定只读自审通过，无子代理，candidate即最终证据。
