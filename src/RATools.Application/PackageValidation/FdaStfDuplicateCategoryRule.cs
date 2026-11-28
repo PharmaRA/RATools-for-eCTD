@@ -43,23 +43,26 @@ internal static class FdaStfDuplicateCategoryRule
             yield break;
         }
         var stfs = xml[0].StudyTaggingFiles;
-        var incomplete = !stfs.InventoryComplete;
+        var incomplete = !stfs.InventoryComplete || stfs.RegionalMisclassificationCandidates.Count > 0;
         var findings = new List<ValidationFinding>();
         var work = limits.MaxXmlNodes;
         var paths = new HashSet<string>(StringComparer.Ordinal);
         var duplicatePaths = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var document in stfs.Documents)
+        var candidates = stfs.Documents.Select(document => (Document: document, Recovered: false))
+            .Concat(stfs.RegionalMisclassificationCandidates.Select(document => (Document: document, Recovered: true)));
+        foreach (var (document, _) in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (work-- <= 0) { incomplete = true; break; }
             if (!paths.Add(document.LogicalPath)) duplicatePaths.Add(document.LogicalPath);
         }
-        foreach (var document in stfs.Documents)
+        foreach (var (document, recovered) in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (work-- <= 0) { incomplete = true; break; }
             if (!document.ReadComplete || document.DtdStatus != CheckStatus.Pass || duplicatePaths.Contains(document.LogicalPath) ||
-                !document.LogicalPath.StartsWith(target.Manifest.SequenceNumber + "/", StringComparison.Ordinal))
+                !document.LogicalPath.StartsWith(target.Manifest.SequenceNumber + "/", StringComparison.Ordinal) ||
+                recovered && !QualifiedRecovery(document))
             { incomplete = true; continue; }
             var nodes = new HashSet<string>(StringComparer.Ordinal);
             var children = new Dictionary<string, List<ParsedXmlElement>>(StringComparer.Ordinal);
@@ -76,7 +79,8 @@ internal static class FdaStfDuplicateCategoryRule
                     siblings.Add(element);
                 }
             }
-            if (!unique || roots != 1 || root is not { LocalName: "study", NamespaceUri: "http://www.ich.org/ectd" })
+            if (!unique || roots != 1 || root is not { LocalName: "study", NamespaceUri: "http://www.ich.org/ectd" } ||
+                recovered && (root.Name != "ectd:study" || root.Location.SequenceNumber != target.Manifest.SequenceNumber))
             { incomplete = true; continue; }
             ParsedXmlElement? identifier = null; var identifiers = 0;
             foreach (var element in children.GetValueOrDefault(root.NodePath) ?? [])
@@ -117,6 +121,37 @@ internal static class FdaStfDuplicateCategoryRule
             }
         }
         yield return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : CheckStatus.Pass,
-            "Checked duplicate known study-identifier categories within each target STF. Unknown realms/categories and other business-attribute scopes remain unqualified; file-tags and properties are not treated as study categories.", findings);
+            "Checked duplicate known study-identifier categories within each target STF, including separately qualified regional-misclassification observations. Unknown realms/categories and other business-attribute scopes remain unqualified; file-tags and properties are not treated as study categories.", findings);
+
+        bool QualifiedRecovery(ParsedStudyTaggingFile document)
+        {
+            if (asset.LogicalPath != "util/dtd/ich-stf-v2-2.dtd") return false;
+            ParsedBackbone? regional = null;
+            foreach (var backbone in xml[0].Backbones)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) return false;
+                if (backbone.LogicalPath != document.LogicalPath) continue;
+                if (regional is not null) return false;
+                regional = backbone;
+            }
+            if (regional is null || regional.Kind != BackboneKind.UsRegional || regional.ProfileSnapshotId != lifecycle.ProfileSnapshotId ||
+                regional.ReadComplete || regional.DtdStatus == CheckStatus.Pass || regional.Elements.Count != 0) return false;
+            PackageInputFile? captured = null;
+            foreach (var file in target.Manifest.Files)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) return false;
+                if (file.LogicalPath != document.LogicalPath) continue;
+                if (captured is not null) return false;
+                captured = file;
+            }
+            if (captured is null || captured.Sha256 != document.CapturedSha256) return false;
+            var pinned = false;
+            foreach (var resolved in document.ResolvedAssets)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) return false;
+                if (resolved == "stf-dtd") pinned = true;
+            }
+            return pinned;
+        }
     }
 }

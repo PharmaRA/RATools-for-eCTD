@@ -687,7 +687,7 @@
         "status": "Partial",
         "internalRuleIds": ["FDA47-1362"],
         "evidence": ["src/RATools.Application/PackageValidation/FdaStfDuplicateCategoryRule.cs", "tests/RATools.Tests/PackageValidation/FdaStfDuplicateCategoryTests.cs", "tests/RATools.Tests/PackageValidation/FdaStfDuplicateCategoryBindingTests.cs"],
-        "note": "Checks duplicate known study categories per current STF with unique exact XML/rules/assets/limits binding, unique document/element indexes, exact locations and bounded traversal. Duplicate observed facts are not duplicate business categories, and known failures survive later unknown evidence. Final seven-class Windows regression 203/203 including 33 binding cases and bounded main-agent read-only review passed without subagents. Unknown category/realm and other business-attribute scopes remain unqualified; still Partial."
+      "note": "Checks duplicate known study categories per current STF with unique exact XML/rules/assets/limits binding, unique document/element indexes, exact locations and bounded traversal. Separately recovered STF observations require complete DTD-valid reading, capture SHA binding, an actual current study root, the pinned STF DTD and one failed rootless US regional observation; ordinary/recovered conflicts remain unknown and recovery never establishes overall Pass. Duplicate observed facts are not duplicate business categories, and known failures survive later unknown evidence. Fourth-round eight-class Windows regression 410/410, including 97 FDA1362 cases (38 new), and bounded main-agent read-only review passed without subagents. Unknown category/realm and other business-attribute scopes remain unqualified; still Partial."
       }
     },
     {

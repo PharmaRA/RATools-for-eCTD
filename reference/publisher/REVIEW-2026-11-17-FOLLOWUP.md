@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1362第四轮：恢复STF的重复分类检查（仍Partial，主代理限定只读自审及终态核对通过）。** 1344已提交`6a6145b`；1357必需分类及duration仍依赖实际研究章节/适用性，不以模块1恢复身份推定义务。1362接入独立恢复STF观察，要求完整DTD有效读取、捕获SHA、实际根/定位、固定DTD和唯一失败无根US区域观察；普通/恢复同路径冲突隔离，原类别/realm判据不变。
+
+red四项1过3败，实际根/DTD前提通过后同类同值、同类异值及duration重复漏报NE，单类对照保持NE；candidate八类 **410/410、0失败/跳过**（1362绑定64含新增31、真实类别33含新增7、1357类别32、1344绑定65、1901为134、XML42、文件28、交付12）。覆盖恢复身份拒绝、重复及跨集合冲突、完整/截断、未知realm、独立普通STF错误、精确工作预算、取消及零/一条finding额度。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1362-binding-recovered-categories-candidate-20261128`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及顶层build/test退出0；两进程树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。8交付/直接依赖输入SHA绑定；manifest SHA`3e85f9dbdd4b705817846b8b798995d02cde652ae251fe9148f277d2404c73ec`、TRX SHA`141b10a4983fa4d47f11546a0e33e9af69225e26bd001f5e558a3d4c8efbcf97`；目录167条canonical SHA`871186740a8bba52b3670419f6109347ec62a2059b1b3ae4e37816f41d641f22`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1362-binding-recovered-categories-*-20261128`和`backups/fda1362-recovered-categories-20261128/evidence/`，bin/obj仅回收。file-v122、PDF-validator-v50、PdfPig适配器v43，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。1368多余分类仍须完整研究章节归属，不能按模块1恢复身份推定禁止；其余既有依赖继续留队，下一按序后续可执行项。
+
 **FDA1344第四轮：恢复STF的完整原始属性检查（仍Partial，主代理限定只读自审及终态核对通过）。** 1255已提交`fc62bfc`；1314其他utility用途缺依据继续留队。1344接入独立恢复STF观察，要求完整读取、捕获SHA、实际根/定位、固定DTD和唯一失败无根US区域观察；普通/恢复冲突保持未知。普通集合与共享发现器不变，原始显式U+0020、DTD默认排除和未完整读取边界不变，不以恢复身份授权整体Pass。
 
 red四项1过3败，真实根和原始值前提通过后显式空格漏报NE，干净值对照保持NE；candidate八类 **389/389、0失败/跳过**（1344绑定65含新增32、STF26含新增7、原规则26、1901为134、条件支持文件身份56、XML42、文件28、交付12）。覆盖恢复实际根/捕获/固定DTD/区域观察拒绝、重复及跨集合冲突、默认/无原文/规范化前原文、完整与截断STF、独立骨架错误、精确预算、取消及零/一条finding额度。主代理限定只读自审通过，无子代理，candidate即最终证据。

@@ -8,6 +8,32 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaStfDuplicateCategoryTests
 {
     [Theory]
+    [InlineData("species", "ich", "rat", "rat", CheckStatus.Fail)]
+    [InlineData("species", "ich", "rat", "mouse", CheckStatus.Fail)]
+    [InlineData("duration", "us", "short", "long", CheckStatus.Fail)]
+    [InlineData("species", "ich", "rat", null, CheckStatus.NotEvaluated)]
+    public async Task RecoveredStudyRetainsKnownDuplicateCategories(string name, string realm, string first, string? second, CheckStatus expected)
+    {
+        var result = await InspectRecovered(Category(name, realm, first) + (second is null ? "" : Category(name, realm, second)));
+        var xml = Assert.Single(result.Lifecycle.XmlInspections);
+        Assert.Equal(CheckStatus.Pass, Assert.Single(xml.Backbones, b => b.LogicalPath == "0001/index.xml").DtdStatus);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        Assert.True(recovered.ReadComplete); Assert.Equal(CheckStatus.Pass, recovered.DtdStatus);
+        Assert.Contains("stf-dtd", recovered.ResolvedAssets);
+        Assert.Equal("study", Assert.Single(recovered.Elements, e => e.ParentPath is null).LocalName);
+        Assert.Equal(expected, Check(result).Status);
+        Assert.Equal(second is null ? 0 : 1, Check(result).Findings.Count);
+        if (second is not null)
+        {
+            var finding = Assert.Single(Check(result).Findings);
+            Assert.Equal(recovered.LogicalPath, finding.Location.LogicalPath);
+            Assert.Contains("category[2]", finding.Location.NodePath, StringComparison.Ordinal);
+            Assert.Equal(name, finding.Actual);
+        }
+    }
+
+    [Theory]
     [InlineData("type-of-control", "ich", "placebo", "placebo")]
     [InlineData("type-of-control", "ich", "placebo", "external")]
     [InlineData("species", "ich", "rat", "mouse")]
@@ -148,7 +174,33 @@ public sealed class FdaStfDuplicateCategoryTests
         if (variant == "budget") Assert.True(result.Files.Checks.Sum(check => check.Findings.Count) <= 2);
     }
 
+    [Theory]
+    [InlineData("species", "us", false)]
+    [InlineData("custom", "us", false)]
+    [InlineData("species", "ich", true)]
+    public async Task RecoveryDoesNotQualifyUnknownRealmOrTruncatedDocument(string name, string realm, bool truncated)
+    {
+        var result = await InspectRecovered(Category(name, realm, "a") + Category(name, realm, "b"), truncated);
+        var xml = Assert.Single(result.Lifecycle.XmlInspections);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        Assert.Equal(!truncated, recovered.ReadComplete);
+        Assert.Equal(CheckStatus.NotEvaluated, Check(result).Status); Assert.Empty(Check(result).Findings);
+        Assert.Contains(xml.Checks, c => c.Status == CheckStatus.Fail);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            c => c.RuleId == "FDA47-1362").CheckStatus);
+    }
+
     private static string Category(string name, string realm, string value) => "<category name='" + name + "' info-type='" + realm + "'>" + value + "</category>";
+    private static Task<PackageDeliveryInspection> InspectRecovered(string categories, bool truncated = false) =>
+        FdaExtraneousLeafPathRulesTests.Inspect("new", "m4/study/stf-a.xml", null,
+            capturedName: "m4/study/stf-a.xml", capturedBytes: System.Text.Encoding.UTF8.GetBytes(truncated ? Xml(categories)[..^12] : Xml(categories)),
+            editIndex: index =>
+            {
+                var owner = index.Descendants("leaf").Single();
+                owner.SetAttributeValue("checksum", new string('0', 32));
+                owner.SetAttributeValue("checksum-type", "md5");
+            });
     private static string Xml(string categories) => "<!DOCTYPE ectd:study SYSTEM '../../util/dtd/ich-stf-v2-2.dtd'>" +
         "<ectd:study xmlns:ectd='http://www.ich.org/ectd' xmlns:xlink='http://www.w3.org/1999/xlink'><study-identifier><title>A</title><study-id>A</study-id>" + categories + "</study-identifier><study-document/></ectd:study>";
     private static RuleCheckResult Check(PackageDeliveryInspection result) => Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1362");

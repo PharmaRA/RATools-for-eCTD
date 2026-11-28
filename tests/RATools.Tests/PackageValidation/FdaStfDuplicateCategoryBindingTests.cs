@@ -70,6 +70,122 @@ public sealed class FdaStfDuplicateCategoryBindingTests
         Assert.ThrowsAny<OperationCanceledException>(() => FdaStfDuplicateCategoryRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, cancellation.Token).ToArray());
     }
 
+    [Theory]
+    [InlineData("valid", CheckStatus.Fail)]
+    [InlineData("single", CheckStatus.NotEvaluated)]
+    [InlineData("unread", CheckStatus.NotEvaluated)]
+    [InlineData("dtd-failed", CheckStatus.NotEvaluated)]
+    [InlineData("hash", CheckStatus.NotEvaluated)]
+    [InlineData("missing-capture", CheckStatus.NotEvaluated)]
+    [InlineData("missing-root", CheckStatus.NotEvaluated)]
+    [InlineData("wrong-root", CheckStatus.NotEvaluated)]
+    [InlineData("wrong-name", CheckStatus.NotEvaluated)]
+    [InlineData("wrong-namespace", CheckStatus.NotEvaluated)]
+    [InlineData("root-path", CheckStatus.NotEvaluated)]
+    [InlineData("root-node", CheckStatus.NotEvaluated)]
+    [InlineData("root-sequence", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-root", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-candidate", CheckStatus.NotEvaluated)]
+    [InlineData("ordinary-conflict", CheckStatus.NotEvaluated)]
+    [InlineData("missing-dtd", CheckStatus.NotEvaluated)]
+    [InlineData("missing-regional", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-regional", CheckStatus.NotEvaluated)]
+    [InlineData("regional-kind", CheckStatus.NotEvaluated)]
+    [InlineData("regional-profile", CheckStatus.NotEvaluated)]
+    [InlineData("regional-complete", CheckStatus.NotEvaluated)]
+    [InlineData("regional-pass", CheckStatus.NotEvaluated)]
+    [InlineData("regional-root", CheckStatus.NotEvaluated)]
+    public async Task RecoveredCategoryFactsRequireIndependentQualifiedIdentity(string scenario, CheckStatus expected)
+    {
+        var fixture = await RecoveryFixture(scenario);
+        var check = Assert.Single(FdaStfDuplicateCategoryRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None));
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData("hash")]
+    [InlineData("duplicate-candidate")]
+    [InlineData("ordinary-conflict")]
+    [InlineData("unread")]
+    public async Task UnknownRecoveryKeepsIndependentOrdinaryDuplicate(string scenario)
+    {
+        var fixture = await RecoveryFixture(scenario, independent: true);
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var check = Assert.Single(FdaStfDuplicateCategoryRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, remaining, CancellationToken.None));
+            Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+            Assert.Equal(remaining, check.Findings.Count);
+            if (remaining == 1) Assert.Equal("0001/m4/study/independent.xml", Assert.Single(check.Findings).Location.LogicalPath);
+        }
+    }
+
+    [Theory]
+    [InlineData(15, CheckStatus.NotEvaluated)]
+    [InlineData(16, CheckStatus.Fail)]
+    public async Task RecoveryQualificationSharesCategoryWorkBudget(int maximumNodes, CheckStatus expected)
+    {
+        var fixture = await RecoveryFixture("valid", maximumNodes: maximumNodes);
+        var check = Assert.Single(FdaStfDuplicateCategoryRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Fact]
+    public async Task RecoveredDuplicateRespectsAllowanceAndCancellation()
+    {
+        var fixture = await RecoveryFixture("valid");
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var check = Assert.Single(FdaStfDuplicateCategoryRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, remaining, CancellationToken.None));
+            Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+            Assert.Equal(remaining, check.Findings.Count);
+        }
+        using var cancel = new CancellationTokenSource(); cancel.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => FdaStfDuplicateCategoryRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, cancel.Token).ToArray());
+    }
+
+    private static async Task<FixtureData> RecoveryFixture(string scenario, bool independent = false, int maximumNodes = 500000)
+    {
+        var baseline = await Fixture(scenario == "single" ? "single" : "valid");
+        var context = baseline.Context;
+        var original = Assert.Single(Assert.Single(baseline.Lifecycle.XmlInspections).StudyTaggingFiles.Documents);
+        var path = original.LogicalPath;
+        var input = new Input(new() { MaxXmlNodes = maximumNodes }, scenario == "missing-capture" ? [] :
+            [new(path, 1, new string('a', 64), new string('b', 32))]);
+        var elements = original.Elements.Select(e => e.ParentPath is not null ? e : new ParsedXmlElement(e.NodePath, null,
+            scenario == "wrong-name" ? "other:study" : "ectd:study", scenario == "wrong-root" ? "other" : e.LocalName,
+            scenario == "wrong-namespace" ? "urn:other" : e.NamespaceUri, e.Attributes.Values, e.Children, e.Text, e.Location with
+            {
+                LogicalPath = scenario == "root-path" ? "0001/wrong.xml" : path,
+                NodePath = scenario == "root-node" ? "/wrong" : e.NodePath,
+                SequenceNumber = scenario == "root-sequence" ? "0000" : "0001"
+            })).ToList();
+        if (scenario == "missing-root") elements.RemoveAt(0);
+        if (scenario == "duplicate-root") elements.Add(elements[0]);
+        var recovered = new ParsedStudyTaggingFile(path, new string(scenario == "hash" ? 'c' : 'a', 64), scenario != "unread",
+            scenario == "dtd-failed" ? CheckStatus.Fail : CheckStatus.Pass, "../../util/dtd/ich-stf-v2-2.dtd", elements, [],
+            scenario == "missing-dtd" ? [] : ["stf-dtd"]);
+        var regional = new ParsedBackbone(path, scenario == "regional-profile" ? PackageValidationCatalog.EuProfile : PackageValidationCatalog.UsProfile,
+            scenario == "regional-kind" ? BackboneKind.Ich : BackboneKind.UsRegional, scenario == "regional-complete",
+            scenario == "regional-pass" ? CheckStatus.Pass : CheckStatus.Fail, null, null, null,
+            scenario == "regional-root" ? [original.Elements[0]] : [], [], [], [], []);
+        var ordinary = new List<ParsedStudyTaggingFile>();
+        if (scenario == "ordinary-conflict") ordinary.Add(original);
+        if (independent)
+        {
+            const string independentPath = "0001/m4/study/independent.xml";
+            ordinary.Insert(0, new(independentPath, null, true, CheckStatus.Pass, original.SystemIdentifier,
+                original.Elements.Select(e => new ParsedXmlElement(e.NodePath, e.ParentPath, e.Name, e.LocalName, e.NamespaceUri,
+                    e.Attributes.Values, e.Children, e.Text, e.Location with { LogicalPath = independentPath })), [], []));
+        }
+        var xml = new PackageXmlInspection(input.InputDigest, PackageValidationCatalog.UsProfile, context.Assets.Digest, input.Limits.Digest(),
+            scenario == "missing-regional" ? [] : scenario == "duplicate-regional" ? [regional, regional] : [regional], [], context.Catalog.Digest,
+            new(true, ordinary, [], scenario == "duplicate-candidate" ? [recovered, recovered] : [recovered]));
+        var packages = new PackageInputSet(input, new(input.Manifest.ApplicationId, "0001", []), []);
+        return new(input, new(packages, xml.ProfileSnapshotId, [xml], [], [], [], context.Catalog.Digest, context.Assets.Digest), context);
+    }
+
     private sealed record FixtureData(Input Input, PackageLifecycleInspection Lifecycle, PackageStandardsContext Context);
     private static async Task<FixtureData> Fixture(string scenario)
     {
@@ -119,11 +235,11 @@ public sealed class FdaStfDuplicateCategoryBindingTests
                 NodePath: scenario == "element-node-location" ? "/different" : node));
     }
 
-    private sealed class Input(PackageReadLimits limits) : ICapturedPackageInput
+    private sealed class Input(PackageReadLimits limits, IEnumerable<PackageInputFile>? files = null) : ICapturedPackageInput
     {
         public string SourceId => "fda1362-binding";
         public PackageSourceKind SourceKind => PackageSourceKind.Directory;
-        public PackageInputManifest Manifest { get; } = new(Guid.NewGuid(), "0001", [], [], [], []);
+        public PackageInputManifest Manifest { get; } = new(Guid.NewGuid(), "0001", files ?? [], [], [], []);
         public string? ArchiveSha256 => null;
         public string InputDigest => Manifest.Digest;
         public PackageReadLimits Limits { get; } = limits;
