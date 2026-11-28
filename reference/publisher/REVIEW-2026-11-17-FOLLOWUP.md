@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1119/1130第四轮：恢复STF的条件支持文件检查（仍Partial，主代理限定只读自审及终态核对通过）。** 1102已提交`3b831ef`。共用检查接入独立恢复STF观察，要求当前捕获SHA、实际study根及定位、固定STF DTD和唯一失败无根US区域观察；普通/恢复同路径冲突统一隔离。普通STF集合、共享发现器、原区域失败及支持文件政策不变；恢复候选只保留确定支持文件错误，不授权整体Pass。
+
+首red四败均为夹具ICH叶缺checksum导致恢复前提未满足，不计业务红灯；补齐必需属性且明确断言ICH DTD通过后，red2四项身份前提全过、规则均漏报NE。candidate八类406/406；自审补六项精确工作/额度边界后final八类 **412/412、0失败/跳过**（条件45含新增12、身份56含新增31、主DTD23、1901为134、2002为72、XML42、文件28、交付12）。覆盖完整/尾部损坏实际STF、缺DTD/样式/values、坏DTD/样式、缺实际根、捕获/根定位/固定DTD/区域身份拒绝、重复候选/跨集合冲突、独立普通STF错误、取消和零/一条finding额度。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1119-stf-identity-recovered-utility-final-20261128`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及顶层build/test退出0；两进程树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。8交付/直接依赖输入SHA绑定；manifest SHA`a237fe4d9e09bf07b08a875217f27c366a17130bc7157b82e3c02c235c5a55ba`、TRX SHA`7cb237b9ba6911410a12a37efce25bd3f6864ad604e33626a089a4518aebbef9`；目录167条canonical SHA`21ed0d7e6fd32e872e7e5fbef975657ad1ab71f8b0b1e1f61eb6aa4a38d2a058`独立合同通过。四轮证据及校验副本位于`.artifacts/local-check/fda1119-stf-identity-recovered-utility-*-20261128`和`backups/fda1119-recovered-utility-20261128/evidence/`，bin/obj仅回收。file-v119、PDF-validator-v50、PdfPig适配器v43，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。编制时样式/历史版本等依赖保留；1154缺跨申请提交见证、1238字节口径和数据集适用性无新依据，下一按序1255及后续可执行项。
+
 **FDA1102第四轮：重复操作属性不得授权路径检查（仍Partial，主代理限定只读自审及终态核对通过）。** 1038已提交`6172729`，1085起算口径依赖保留。1102在既有有界属性扫描中同时统计operation展开名称，重复/冲突操作不授权非delete范围，独立已知路径缺陷保留。原href唯一性、原文绑定、URI后缀/字符政策及精确工作预算不变。
 
 red四项全败；candidate七类 **309/309、0失败/跳过**（1102证据66含新增10、真实路径55、1038 Scope56、XML42、区域50、文件28、交付12），覆盖同值重复、new/delete冲突、独立路径前后顺序、零/一条finding额度、带片段路径、原文缺失/规范化、Name/命名空间与默认重复对照，既有精确工作预算保持。主代理限定只读自审通过，无子代理，candidate即最终证据。

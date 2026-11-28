@@ -23,7 +23,7 @@ internal static class FdaStfUtilityRules
             xml.Length != 1 || xml[0].RulesDigest != context.Catalog.Digest || xml[0].AssetManifestDigest != context.Assets.Digest ||
             xml[0].LimitsDigest != target.Limits.Digest()) return Unknown("Target XML facts must be unique and bound to the capture, rules, assets and limits.");
         var stfs = xml[0].StudyTaggingFiles;
-        if (stfs.Documents.Count == 0) return stfs.InventoryComplete ? new(id, CheckStatus.Pass, "No target STF candidates require conditional utilities.") :
+        if (stfs.Documents.Count == 0 && stfs.RegionalMisclassificationCandidates.Count == 0) return stfs.InventoryComplete ? new(id, CheckStatus.Pass, "No target STF candidates require conditional utilities.") :
             Unknown("STF discovery is incomplete; conditional utilities remain unresolved.");
         if (rule.AuthorityRuleId != (checksum ? "1130" : "1119") || rule.RuleVersion != "4.7.1" || rule.SourceId != "fda-validation-criteria-4.7" ||
             !context.Catalog.Sources.TryGetValue(rule.SourceId, out var source) || source.Kind != RuleSourceKind.RegulatorySpecification ||
@@ -31,7 +31,7 @@ internal static class FdaStfUtilityRules
             !context.HasArchivedOfficialSource(source) || context.SelectionDate is null ||
             !context.HasArchivedOfficialSource(BundledOfficialSources.IchQa) || !context.HasArchivedOfficialSource(BundledOfficialSources.StfSpecification))
             return Unknown("STF utility assessment requires the archived criteria, STF specification, Q&A and selection date.");
-        var incomplete = !stfs.InventoryComplete;
+        var incomplete = !stfs.InventoryComplete || stfs.RegionalMisclassificationCandidates.Count > 0;
         var findings = new List<ValidationFinding>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var work = target.Limits.MaxXmlNodes;
@@ -43,20 +43,23 @@ internal static class FdaStfUtilityRules
         }
         var documentPaths = new HashSet<string>(StringComparer.Ordinal);
         var duplicates = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var document in stfs.Documents)
+        var candidates = stfs.Documents.Select(document => (Document: document, Recovered: false))
+            .Concat(stfs.RegionalMisclassificationCandidates.Select(document => (Document: document, Recovered: true)));
+        foreach (var (document, _) in candidates)
         {
             token.ThrowIfCancellationRequested();
             if (work-- <= 0) return Unknown("STF identity inventory exceeds the work limit.");
             if (!documentPaths.Add(document.LogicalPath)) duplicates.Add(document.LogicalPath);
         }
         var prefix = target.Manifest.SequenceNumber + "/";
-        foreach (var document in stfs.Documents)
+        foreach (var (document, recovered) in candidates)
         {
             token.ThrowIfCancellationRequested();
             if (work-- <= 0) { incomplete = true; break; }
             if (!document.LogicalPath.StartsWith(prefix, StringComparison.Ordinal) || duplicates.Contains(document.LogicalPath) ||
                 !files.TryGetValue(document.LogicalPath, out var captured) || captured.Sha256 != document.CapturedSha256 ||
-                !HasStudyRoot(document, ref work, token)) { incomplete = true; continue; }
+                !HasStudyRoot(document, ref work, token, recovered ? target.Manifest.SequenceNumber : null) ||
+                recovered && !QualifiedRecovery(document)) { incomplete = true; continue; }
             // A declaration-only discovery candidate is not an established STF. Conversely,
             // a later DTD/content error cannot erase an already observed actual study root.
             if (!document.ReadComplete) incomplete = true;
@@ -94,7 +97,33 @@ internal static class FdaStfUtilityRules
             }
         }
         return new(id, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : CheckStatus.Pass,
-            "Assessed capture-bound actual STF roots with conditional STF 2.2 DTD, declared stylesheet and recognized valid-values 6.0 evidence. Declaration-only, conflicting or unbound candidates remain unknown. Creation-time ICH styles and other supported versions remain unqualified.", findings);
+            "Assessed capture-bound actual STF roots, including separately qualified regional-misclassification observations, with conditional STF 2.2 DTD, declared stylesheet and recognized valid-values 6.0 evidence. Declaration-only, conflicting or unbound candidates remain unknown. Creation-time ICH styles and other supported versions remain unqualified.", findings);
+
+        bool QualifiedRecovery(ParsedStudyTaggingFile document)
+        {
+            if (!context.Assets.Assets.TryGetValue("stf-dtd", out var asset) ||
+                asset.Sha256 != "e6d47695501e263534a89a2b7bf7018c92e12a11c3dd82fc1d0c462bfa52c81f" ||
+                asset.LogicalPath != "util/dtd/ich-stf-v2-2.dtd") return false;
+            ParsedBackbone? regional = null;
+            foreach (var backbone in xml[0].Backbones)
+            {
+                token.ThrowIfCancellationRequested();
+                if (work-- <= 0) return false;
+                if (backbone.LogicalPath != document.LogicalPath) continue;
+                if (regional is not null) return false;
+                regional = backbone;
+            }
+            if (regional is null || regional.Kind != BackboneKind.UsRegional || regional.ProfileSnapshotId != lifecycle.ProfileSnapshotId ||
+                regional.ReadComplete || regional.DtdStatus == CheckStatus.Pass || regional.Elements.Count != 0) return false;
+            var pinned = false;
+            foreach (var resolved in document.ResolvedAssets)
+            {
+                token.ThrowIfCancellationRequested();
+                if (work-- <= 0) return false;
+                if (resolved == "stf-dtd") pinned = true;
+            }
+            return pinned;
+        }
 
         PackageInputFile? Check(string path, string md5, ValidationRuleSource evidence)
         {
@@ -115,7 +144,7 @@ internal static class FdaStfUtilityRules
         RuleCheckResult Unknown(string reason) => new(id, CheckStatus.NotEvaluated, reason);
     }
 
-    private static bool HasStudyRoot(ParsedStudyTaggingFile document, ref int work, CancellationToken token)
+    private static bool HasStudyRoot(ParsedStudyTaggingFile document, ref int work, CancellationToken token, string? recoveredSequence = null)
     {
         ParsedXmlElement? root = null;
         var paths = new HashSet<string>(StringComparer.Ordinal);
@@ -128,6 +157,7 @@ internal static class FdaStfUtilityRules
             root = element;
         }
         return root is { LocalName: "study", NamespaceUri: "http://www.ich.org/ectd" } &&
+            (recoveredSequence is null || root.Name == "ectd:study" && root.Location.SequenceNumber == recoveredSequence) &&
             root.Location.LogicalPath == document.LogicalPath && root.Location.NodePath == root.NodePath;
     }
 

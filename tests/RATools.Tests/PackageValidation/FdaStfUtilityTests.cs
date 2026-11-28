@@ -9,6 +9,66 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaStfUtilityTests
 {
     [Theory]
+    [InlineData("1119", false)]
+    [InlineData("1119", true)]
+    [InlineData("1130", false)]
+    [InlineData("1130", true)]
+    public async Task RecoveredActualStfStillRequiresItsReferencedUtility(string authority, bool truncated)
+    {
+        var result = await Inspect(omitted: authority == "1119" ? "dtd" : null,
+            changed: authority == "1130" ? "dtd" : null, misclassified: true,
+            editStf: truncated ? text => text[..^12] : null);
+        var xml = Assert.Single(result.Lifecycle.XmlInspections);
+        Assert.Equal(CheckStatus.Pass, Assert.Single(xml.Backbones, b => b.LogicalPath == "0001/index.xml").DtdStatus);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        Assert.Equal("study", Assert.Single(recovered.Elements, e => e.ParentPath is null).LocalName);
+        Assert.Contains("stf-dtd", recovered.ResolvedAssets);
+        Assert.Equal(!truncated, recovered.ReadComplete);
+        var regional = Assert.Single(xml.Backbones, b => b.LogicalPath == recovered.LogicalPath);
+        Assert.False(regional.ReadComplete); Assert.Empty(regional.Elements);
+        var check = Assert.Single(result.Files.Checks, c => c.RuleId == "FDA47-" + authority);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.EndsWith("ich-stf-v2-2.dtd", Assert.Single(check.Findings).Location.LogicalPath);
+    }
+
+    [Theory]
+    [InlineData("1119", "style", null, CheckStatus.Fail)]
+    [InlineData("1119", "values", null, CheckStatus.Fail)]
+    [InlineData("1130", null, "style", CheckStatus.Fail)]
+    [InlineData("1130", "dtd", null, CheckStatus.NotEvaluated)]
+    [InlineData("1119", null, null, CheckStatus.NotEvaluated)]
+    [InlineData("1130", null, null, CheckStatus.NotEvaluated)]
+    public async Task RecoveredUtilitiesKeepPresenceChecksumAndUnknownScopeSeparate(string authority, string? omitted, string? changed, CheckStatus expected)
+    {
+        var result = await Inspect(omitted: omitted, changed: changed, misclassified: true);
+        var xml = Assert.Single(result.Lifecycle.XmlInspections);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        var check = Assert.Single(result.Files.Checks, c => c.RuleId == "FDA47-" + authority);
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+        Assert.Contains(xml.Checks, c => c.Status == CheckStatus.Fail);
+        Assert.Equal(expected, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            c => c.RuleId == "FDA47-" + authority).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData("1119")]
+    [InlineData("1130")]
+    public async Task MisclassificationWithoutActualRootCannotAuthorizeUtilityFailure(string authority)
+    {
+        var result = await Inspect(omitted: authority == "1119" ? "dtd" : null,
+            changed: authority == "1130" ? "dtd" : null, misclassified: true,
+            editStf: _ => "<!DOCTYPE ectd:study SYSTEM '../../util/dtd/ich-stf-v2-2.dtd'>");
+        var xml = Assert.Single(result.Lifecycle.XmlInspections);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        Assert.Empty(Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates).Elements);
+        var check = Assert.Single(result.Files.Checks, c => c.RuleId == "FDA47-" + authority);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
     [InlineData("wrong-root", "1119")]
     [InlineData("wrong-namespace", "1119")]
     [InlineData("wrong-root", "1130")]
@@ -167,7 +227,8 @@ public sealed class FdaStfUtilityTests
     };
 
     private static Task<RATools.Application.PackageValidation.PackageDeliveryInspection> Inspect(string? omitted = null, string? changed = null, bool alias = false,
-        string? withoutSource = null, string? date = "2026-11-20", string variant = "valid", Func<string, string>? editStf = null)
+        string? withoutSource = null, string? date = "2026-11-20", string variant = "valid", Func<string, string>? editStf = null,
+        bool misclassified = false)
     {
         var styleName = changed == "legacy-style" ? "ich-stf-stylesheet-2-2.xsl" : alias ? "study-view.xsl" : FileName("style");
         var pi = changed == "no-style-pi" ? "" : "<?xml-stylesheet type=\"text/xsl\" href=\"" +
@@ -176,7 +237,7 @@ public sealed class FdaStfUtilityTests
             "<ectd:study xmlns:ectd='http://www.ich.org/ectd' dtd-version='2.2'><study-identifier><title>A</title><study-id>A</study-id></study-identifier><study-document/></ectd:study>";
         if (changed == "truncated-stf") xml = xml[..^12];
         if (editStf is not null) xml = editStf(xml);
-        return FdaExtraneousLeafPathRulesTests.Inspect("new", "m1/us/us-regional.xml", null, variant, date: date,
+        return FdaExtraneousLeafPathRulesTests.Inspect("new", misclassified ? "m4/study/stf-a.xml" : "m1/us/us-regional.xml", null, variant, date: date,
             editSnapshot: withoutSource is null ? null : snapshot =>
             {
                 var original = snapshot.Resources.Single(resource => resource.Key == withoutSource);
@@ -186,9 +247,18 @@ public sealed class FdaStfUtilityTests
             },
             omittedTargetFile: omitted == "dtd" ? "util/dtd/" + FileName("dtd") : omitted == "style" ? "util/style/" + FileName("style") : null,
             capturedName: "m4/study/stf-a.xml", capturedBytes: Encoding.UTF8.GetBytes(xml),
-            editIndex: index => index.Root!.Add(new XElement("m4-nonclinical-study-reports", new XElement("m4-3-literature-references",
-                new XElement("leaf", new XAttribute("ID", "stf"), new XAttribute("operation", "new"),
-                    new XAttribute(XName.Get("href", "http://www.w3c.org/1999/xlink"), "m4/study/stf-a.xml"), new XElement("title", "Study"))))),
+            editIndex: index =>
+            {
+                if (misclassified)
+                {
+                    var owner = index.Descendants("leaf").Single();
+                    owner.SetAttributeValue("checksum", new string('0', 32));
+                    owner.SetAttributeValue("checksum-type", "md5");
+                }
+                else index.Root!.Add(new XElement("m4-nonclinical-study-reports", new XElement("m4-3-literature-references",
+                    new XElement("leaf", new XAttribute("ID", "stf"), new XAttribute("operation", "new"),
+                        new XAttribute(XName.Get("href", "http://www.w3c.org/1999/xlink"), "m4/study/stf-a.xml"), new XElement("title", "Study")))));
+            },
             editSource: root =>
             {
                 var official = Path.Combine(PackageRuleCatalogTests.Root, "reference/publisher/official-sources/2026-11-20-stf");
