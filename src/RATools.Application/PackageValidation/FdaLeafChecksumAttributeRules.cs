@@ -38,7 +38,17 @@ internal static class FdaLeafChecksumAttributeRules
                 yield return new(rule.InternalRuleId, CheckStatus.NotEvaluated, "The selected snapshot requires the archived ICH checksum and operation specification.");
                 continue;
             }
-            var xml = lifecycle.XmlInspections.SingleOrDefault(item => item.InputDigest == target.InputDigest && item.ProfileSnapshotId == lifecycle.ProfileSnapshotId);
+            var observations = lifecycle.XmlInspections.Where(item => item.InputDigest == target.InputDigest && item.ProfileSnapshotId == lifecycle.ProfileSnapshotId).Take(2).ToArray();
+            if (lifecycle.InputDigest != target.InputDigest || lifecycle.RulesDigest != context.Catalog.Digest ||
+                lifecycle.AssetManifestDigest != context.Assets.Digest || lifecycle.LimitsDigest != target.Limits.Digest() || observations.Length != 1 ||
+                observations[0].RulesDigest != context.Catalog.Digest || observations[0].AssetManifestDigest != context.Assets.Digest ||
+                observations[0].LimitsDigest != target.Limits.Digest())
+            {
+                yield return new(rule.InternalRuleId, CheckStatus.NotEvaluated,
+                    "Checksum attribute assessment requires one exact target XML observation bound to the capture, rules, assets and limits.");
+                continue;
+            }
+            var xml = observations[0];
             var incomplete = xml is null || xml.Backbones.Count == 0 ||
                 !xml.Checks.Any(check => check.RuleId == "XML-OFFLINE" && check.Status == CheckStatus.Pass) ||
                 !xml.Checks.Any(check => check.RuleId == "XML-LIMITS" && check.Status == CheckStatus.Pass) ||

@@ -3081,9 +3081,9 @@
       "requiredForReadiness": true,
       "allowsManualClosure": false,
       "implementationStatus": "Partial",
-      "implementationNote": "Requires nonblank unqualified checksum values on content operations; delete is excluded. Unknown/default operations and unsupported XML scopes remain unevaluated; checksum format and matching are separate.",
-      "positiveFixtures": ["tests/RATools.Tests/PackageValidation/FdaRequiredChecksumRuleTests.cs"],
-      "negativeFixtures": ["tests/RATools.Tests/PackageValidation/FdaRequiredChecksumRuleTests.cs"],
+      "implementationNote": "Requires nonblank unqualified checksum values on content operations; delete is excluded. The shared checksum-attribute entry requires one exact target XML observation with capture/rules/assets/limits binding; duplicate or unbound observations remain unevaluated instead of throwing or authorizing a finding. Unknown/default operations and unsupported XML scopes remain unevaluated; checksum format and matching are separate.",
+      "positiveFixtures": ["tests/RATools.Tests/PackageValidation/FdaRequiredChecksumRuleTests.cs", "tests/RATools.Tests/PackageValidation/FdaRequiredChecksumBindingTests.cs"],
+      "negativeFixtures": ["tests/RATools.Tests/PackageValidation/FdaRequiredChecksumRuleTests.cs", "tests/RATools.Tests/PackageValidation/FdaRequiredChecksumBindingTests.cs"],
       "componentEvidence": ["src/RATools.Application/PackageValidation/FdaLeafChecksumAttributeRules.cs", "reference/publisher/official-sources/2026-11-09-production/ich-specification.pdf"],
       "externalComparisonEvidence": []
     },
