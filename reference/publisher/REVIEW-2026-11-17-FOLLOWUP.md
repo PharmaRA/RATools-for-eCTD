@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1985第二轮：恢复STF研究标题元素检查（仍Partial，主代理限定只读自审及终态核对通过）。** 1969已提交`b553663`；1981仍缺可信预期STF角色声明。1985接入规则内局部完整恢复候选，验证生命周期/目标XML摘要、捕获SHA、实际根定位、固定DTD和唯一失败无根区域观察，隔离普通/恢复同路径冲突；继续要求双向根连通结构。缺研究标题本身可使DTD失败，不额外要求DTD Pass来掩盖已证明的缺失；文档标题不替代，恢复不授权整体Pass。
+
+red六项3过3败，完整恢复STF缺标题、无标识节点、仅文档标题均漏报NE，已有/空标题及尾损三个NE对照通过；candidate八类 **495/495、0失败/跳过**（标题95含新增48、1969为113、1901为134、STF读取55、中断16、XML42、文件28、交付12）。覆盖身份拒绝、重复/跨集合冲突、反向未列/缺元素/自环标题结构、独立普通缺失、空白/重复/截断边界、finding额度、取消和精确工作边界。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1985-recovered-title-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。8交付/直接依赖输入SHA绑定；manifest SHA`392361d9206b511855e0016c0a853e115272d900c54d413393532bdbf2aa3d05`、TRX SHA`0217abcb8fb2c5122c15e8ca31ab54f41e5228c23cbc939a6e6f79ac6ce5bfb3`；目录167条canonical SHA`b80bdb2ec0c1f918c1a9a98f96571568b81a95071c58ee0a0d0a07cb210c4dc8`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1985-recovered-title-*-20261129`和`backups/fda1985-recovered-title-20261129/evidence/`，bin/obj仅回收。file-v132，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。空白/重复标题依赖保留；下一1990当前叶原始ID/operation/href资格红测，同章节不同实例规范依赖保持。
+
 **FDA1969第三轮：恢复STF独立有效性证据（仍Partial，主代理限定只读自审及终态核对通过）。** 1918已提交`effb03f`；1935/1953已Implemented不重开。1969通过规则内局部候选接入恢复观察，验证生命周期/目标XML摘要、捕获SHA、实际根定位、固定DTD和唯一失败无根区域观察，隔离普通/恢复同路径冲突；继续要求唯一双向且根连通的树。只消费精确文件/序列的STF-DTD确定错误或完整缺失结构，原区域失败不能借作STF错误；原超时保留和稳定重检逻辑不改。
 
 red五项2过3败：缺Study ID、错误顺序和尾损均在恢复身份/独立诊断前提通过后漏报NE，有效内容与仅声明两个NE对照通过；candidate八类 **449/449、0失败/跳过**（1969为113含新增53、1901为134、STF读取55、生命周期49、中断16、XML42、文件28、交付12）。覆盖身份/树结构拒绝、普通恢复冲突、诊断RuleId/状态/路径/序列、限制/离线/I/O未知、完整缺失结构不依赖诊断文本、独立普通错误、finding额度、取消和精确工作边界。主代理限定只读自审通过，无子代理，candidate即最终证据。

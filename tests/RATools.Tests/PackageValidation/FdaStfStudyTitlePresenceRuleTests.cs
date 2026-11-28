@@ -15,6 +15,190 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
     private const string RuleId = "FDA47-1985";
 
     [Theory]
+    [InlineData("recovered-missing", CheckStatus.Fail)]
+    [InlineData("recovered-no-identifier", CheckStatus.Fail)]
+    [InlineData("recovered-doc-title-only", CheckStatus.Fail)]
+    [InlineData("recovered-present", CheckStatus.NotEvaluated)]
+    [InlineData("recovered-empty", CheckStatus.NotEvaluated)]
+    [InlineData("recovered-tail-missing", CheckStatus.NotEvaluated)]
+    public async Task RecoveredStfKeepsResearchTitleAbsenceAndUnreadStructureDistinct(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario);
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        Assert.Equal(scenario != "recovered-tail-missing", recovered.ReadComplete);
+        Assert.Contains("stf-dtd", recovered.ResolvedAssets);
+        Assert.Equal("study", Assert.Single(recovered.Elements, element => element.ParentPath is null).LocalName);
+        if (expected == CheckStatus.Fail) Assert.Equal(CheckStatus.Fail, recovered.DtdStatus);
+        var check = Inspect(fixture)!;
+        Assert.Equal(expected, check.Status);
+        if (expected == CheckStatus.Fail)
+        {
+            var finding = Assert.Single(check.Findings);
+            Assert.Equal("0001/m4/study/stf-A.xml", finding.Location.LogicalPath);
+            Assert.Equal("study-identifier/title", finding.Location.FieldPath);
+            Assert.Equal("Absent", finding.Actual);
+        }
+        else Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("capture")]
+    [InlineData("history-path")]
+    [InlineData("no-root")]
+    [InlineData("root-name")]
+    [InlineData("root-namespace")]
+    [InlineData("root-sequence")]
+    [InlineData("root-path")]
+    [InlineData("root-node")]
+    [InlineData("duplicate-element")]
+    [InlineData("no-dtd")]
+    [InlineData("incomplete")]
+    [InlineData("duplicate-candidate")]
+    [InlineData("cross-collection")]
+    [InlineData("no-regional")]
+    [InlineData("duplicate-regional")]
+    [InlineData("regional-complete")]
+    [InlineData("regional-pass")]
+    [InlineData("regional-elements")]
+    [InlineData("regional-profile")]
+    [InlineData("regional-kind")]
+    [InlineData("xml-rules")]
+    [InlineData("xml-assets")]
+    [InlineData("xml-limits")]
+    [InlineData("xml-duplicate")]
+    [InlineData("lifecycle-rules")]
+    [InlineData("lifecycle-assets")]
+    [InlineData("broken-parent")]
+    [InlineData("unlisted-title")]
+    [InlineData("missing-title-element")]
+    [InlineData("cycle-title")]
+    public async Task RecoveryRequiresUniqueIdentityAndCompleteTitleStructure(string scenario)
+    {
+        var fixture = await Fixture(scenario is "unlisted-title" or "missing-title-element" or "cycle-title" ? "recovered-present" : "recovered-missing");
+        var check = Inspect(AlterRecovery(fixture, scenario))!;
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("capture", 0)]
+    [InlineData("capture", 1)]
+    [InlineData("cross-collection", 1)]
+    [InlineData("duplicate-candidate", 1)]
+    public async Task UnknownRecoveryPreservesIndependentOrdinaryTitleOmission(string scenario, int budget)
+    {
+        var check = Inspect(AlterRecovery(await Fixture("recovered-independent"), scenario), budget)!;
+        Assert.Equal(budget == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        if (budget == 0) Assert.Empty(check.Findings);
+        else Assert.Equal("0001/m4/study/ordinary.xml", Assert.Single(check.Findings).Location.LogicalPath);
+    }
+
+    [Theory]
+    [InlineData("recovered-space")]
+    [InlineData("recovered-duplicate")]
+    [InlineData("recovered-tail-present")]
+    public async Task RecoveryDoesNotUpgradeUnqualifiedTitleSemantics(string scenario)
+    {
+        var check = Inspect(await Fixture(scenario))!;
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task RecoveryTitleHonorsFindingBudget(int budget, CheckStatus expected)
+    {
+        var check = Inspect(await Fixture("recovered-missing"), budget)!;
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(budget, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecoveryTitleCancellationRetainsPendingOrKnownOmission(bool afterFailure)
+    {
+        var fixture = await Fixture("recovered-missing");
+        using var cancellation = new CancellationTokenSource();
+        RuleCheckResult? retained = null;
+        Assert.ThrowsAny<OperationCanceledException>(() => Inspect(fixture, progress: result =>
+        { retained = result; if (!afterFailure || result.Status == CheckStatus.Fail) cancellation.Cancel(); }, token: cancellation.Token));
+        Assert.Equal(afterFailure ? CheckStatus.Fail : CheckStatus.NotEvaluated, retained!.Status);
+    }
+
+    [Fact]
+    public async Task RecoveryTitleStopsAtTheExactWorkBoundary()
+    {
+        var fixture = await Fixture("recovered-missing");
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var capture = (Capture)fixture.Packages.Target;
+        RuleCheckResult WithBudget(int work)
+        {
+            capture.Limits = new() { MaxXmlNodes = work };
+            return Inspect(ReplaceXml(fixture, new(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, capture.Limits.Digest(),
+                xml.Backbones, xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles)), 1)!;
+        }
+        var lower = 1;
+        var upper = 16384;
+        Assert.Equal(CheckStatus.NotEvaluated, WithBudget(lower).Status);
+        Assert.Equal(CheckStatus.Fail, WithBudget(upper).Status);
+        while (upper - lower > 1)
+        {
+            var middle = (upper + lower) / 2;
+            if (WithBudget(middle).Status == CheckStatus.Fail) upper = middle;
+            else lower = middle;
+        }
+        Assert.Empty(WithBudget(lower).Findings);
+        Assert.Equal("Absent", Assert.Single(WithBudget(upper).Findings).Actual);
+    }
+
+    private static FixtureData AlterRecovery(FixtureData fixture, string scenario)
+    {
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        var identifier = Assert.Single(recovered.Elements, e => e.LocalName == "study-identifier");
+        var title = recovered.Elements.SingleOrDefault(e => e.ParentPath == identifier.NodePath && e.LocalName == "title");
+        var elements = recovered.Elements.Where(element => scenario != "missing-title-element" || element.NodePath != title!.NodePath)
+            .Select(element => new ParsedXmlElement(element.NodePath,
+            scenario == "broken-parent" && element.NodePath == identifier.NodePath ? "/unknown" :
+                scenario == "cycle-title" && element.NodePath == title!.NodePath ? element.NodePath : element.ParentPath,
+            scenario == "root-name" && element.ParentPath is null ? "foreign:study" : element.Name, element.LocalName,
+            scenario == "root-namespace" && element.ParentPath is null ? "urn:foreign" : element.NamespaceUri,
+            element.Attributes.Values, scenario is "unlisted-title" or "cycle-title" && element.NodePath == identifier.NodePath ?
+                element.Children.Where(path => path != title!.NodePath) : scenario == "cycle-title" && element.NodePath == title!.NodePath ?
+                [element.NodePath] : element.Children, element.Text, element.Location with
+            {
+                SequenceNumber = scenario == "root-sequence" ? "0000" : element.Location.SequenceNumber,
+                LogicalPath = scenario == "root-path" ? "0001/foreign.xml" : element.Location.LogicalPath,
+                NodePath = scenario == "root-node" ? "/foreign" : element.Location.NodePath
+            })).ToArray();
+        var alteredStf = new ParsedStudyTaggingFile(scenario == "history-path" ? "0000/m4/study/stf-A.xml" : recovered.LogicalPath,
+            scenario == "capture" ? new string('f', 64) : recovered.CapturedSha256, scenario != "incomplete" && recovered.ReadComplete,
+            recovered.DtdStatus, recovered.SystemIdentifier, scenario == "no-root" ? [] : scenario == "duplicate-element" ? elements.Concat(elements) : elements,
+            recovered.ProcessingInstructions, scenario == "no-dtd" ? [] : recovered.ResolvedAssets);
+        var regional = Assert.Single(xml.Backbones, b => b.LogicalPath == recovered.LogicalPath);
+        var alteredRegional = new ParsedBackbone(regional.LogicalPath, scenario == "regional-profile" ? "foreign" : regional.ProfileSnapshotId,
+            scenario == "regional-kind" ? BackboneKind.Ich : regional.Kind, scenario == "regional-complete", scenario == "regional-pass" ? CheckStatus.Pass : regional.DtdStatus,
+            regional.DocumentTypeName, regional.SystemIdentifier, regional.PublicIdentifier, scenario == "regional-elements" ? elements : regional.Elements,
+            regional.Nodes, regional.Leaves, regional.IdIndex.Values.SelectMany(ids => ids), regional.ResolvedAssets);
+        var backbones = xml.Backbones.Where(b => b != regional)
+            .Concat(scenario == "no-regional" ? [] : scenario == "duplicate-regional" ? [regional, alteredRegional] : [alteredRegional]);
+        var changed = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, scenario == "xml-assets" ? new string('f', 64) : xml.AssetManifestDigest,
+            scenario == "xml-limits" ? new string('f', 64) : xml.LimitsDigest, backbones, xml.Checks,
+            scenario == "xml-rules" ? new string('f', 64) : xml.RulesDigest,
+            new(xml.StudyTaggingFiles.InventoryComplete, xml.StudyTaggingFiles.Documents.Concat(scenario == "cross-collection" ? [recovered] : []),
+                xml.StudyTaggingFiles.Findings, scenario == "duplicate-candidate" ? [recovered, alteredStf] : [alteredStf]));
+        var lifecycle = new PackageLifecycleInspection(fixture.Packages, fixture.Lifecycle.ProfileSnapshotId,
+            scenario == "xml-duplicate" ? [xml, changed] : [changed], fixture.Lifecycle.Events, fixture.Lifecycle.States, fixture.Lifecycle.Checks,
+            scenario == "lifecycle-rules" ? new string('f', 64) : fixture.Lifecycle.RulesDigest,
+            scenario == "lifecycle-assets" ? new string('f', 64) : fixture.Lifecycle.AssetManifestDigest);
+        return fixture with { Lifecycle = lifecycle };
+    }
+
+    [Theory]
     [InlineData("present", CheckStatus.Pass)]
     [InlineData("missing", CheckStatus.Fail)]
     [InlineData("no-identifier", CheckStatus.Fail)]
@@ -213,7 +397,8 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
         var xml = Assert.Single(lifecycle.XmlInspections, item => item.InputDigest == target.InputDigest);
         Assert.Equal(CheckStatus.Pass, Assert.Single(xml.Backbones, document => document.Kind == BackboneKind.Ich).DtdStatus);
         var selected = history is null ? xml : Assert.Single(lifecycle.XmlInspections, item => item.InputDigest == history.InputDigest);
-        if (scenario is "ordinary" or "missing-file" or "history-missing" or "history-missing-nonxml") Assert.Empty(selected.StudyTaggingFiles.Documents);
+        if (scenario == "recovered-independent") Assert.Equal("0001/m4/study/ordinary.xml", Assert.Single(selected.StudyTaggingFiles.Documents).LogicalPath);
+        else if (scenario is "ordinary" or "missing-file" or "history-missing" or "history-missing-nonxml" || scenario.StartsWith("recovered-", StringComparison.Ordinal)) Assert.Empty(selected.StudyTaggingFiles.Documents);
         else
         {
             Assert.Equal(scenario == "two" ? 2 : 1, selected.StudyTaggingFiles.Documents.Count);
@@ -273,17 +458,25 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
             if (scenario is not ("unreferenced" or "history-only")) section.Add(Leaf("owner", (scenario.StartsWith("history", StringComparison.Ordinal) ? "../0000/" : "") + "m4/study/" + name));
             var root = new XElement(XName.Get("ectd", "http://www.ich.org/ectd"), new XAttribute(XNamespace.Xmlns + "ectd", "http://www.ich.org/ectd"), new XAttribute(XNamespace.Xmlns + "xlink", "http://www.w3c.org/1999/xlink"), new XAttribute("dtd-version", "3.2"),
                 new XElement("m1-administrative-information-and-prescribing-information", Leaf("regional", "m1/us/us-regional.xml")), new XElement("m4-nonclinical-study-reports", section));
+            if (scenario.StartsWith("recovered-", StringComparison.Ordinal))
+            {
+                var owner = section.Elements("leaf").Single(element => (string?)element.Attribute("ID") == "owner");
+                owner.Remove();
+                root.Element("m1-administrative-information-and-prescribing-information")!.Add(owner);
+            }
             _files[sequence + "/index.xml"] = Encoding.UTF8.GetBytes(new XDocument(new XDocumentType("ectd:ectd", null, "util/dtd/ich-ectd-3-2.dtd", null), root).ToString());
-            var title = scenario is "present" or "tail-present" ? "<title>Study A</title>" : scenario == "empty" ? "<title/>" : scenario == "space" ? "<title> </title>" : scenario == "duplicate" ? "<title>A</title><title>B</title>" : "";
-            var identifier = scenario == "no-identifier" ? "" : "<study-identifier>" + title + "<study-id>A</study-id></study-identifier>";
-            var docs = scenario == "doc-title-only" ? "<doc-content xlink:href='../../index.xml#owner'><title>Document only</title></doc-content>" : "";
+            var contentScenario = scenario.StartsWith("recovered-", StringComparison.Ordinal) ? scenario[10..] : scenario;
+            var title = contentScenario is "present" or "tail-present" ? "<title>Study A</title>" : contentScenario == "empty" ? "<title/>" : contentScenario == "space" ? "<title> </title>" : contentScenario == "duplicate" ? "<title>A</title><title>B</title>" : "";
+            var identifier = contentScenario == "no-identifier" ? "" : "<study-identifier>" + title + "<study-id>A</study-id></study-identifier>";
+            var docs = contentScenario == "doc-title-only" ? "<doc-content xlink:href='../../index.xml#owner'><title>Document only</title></doc-content>" : "";
             const string declaration = "<!DOCTYPE ectd:study SYSTEM '../../util/dtd/ich-stf-v2-2.dtd'>";
             var stf = declaration + "<ectd:study xmlns:ectd='http://www.ich.org/ectd' xmlns:xlink='http://www.w3.org/1999/xlink' dtd-version='2.2'>" + identifier + "<study-document>" + docs + "</study-document></ectd:study>";
-            if (scenario.StartsWith("tail", StringComparison.Ordinal)) stf = stf[..^8];
+            if (contentScenario.StartsWith("tail", StringComparison.Ordinal)) stf = stf[..^8];
             if (scenario == "wrong-root") stf = declaration + "<other/>";
             if (scenario == "ordinary") stf = "<ordinary/>";
             if (!scenario.StartsWith("history", StringComparison.Ordinal) && scenario != "missing-file") _files[sequence + "/m4/study/" + name] = Encoding.UTF8.GetBytes(stf);
             if (scenario == "two") _files[sequence + "/m4/study/stf-B.xml"] = Encoding.UTF8.GetBytes(stf);
+            if (scenario == "recovered-independent") _files[sequence + "/m4/study/ordinary.xml"] = Encoding.UTF8.GetBytes(stf);
             Manifest = new(app, sequence, _files.Select(file => new PackageInputFile(file.Key, file.Value.Length, Convert.ToHexString(SHA256.HashData(file.Value)).ToLowerInvariant(), Convert.ToHexString(MD5.HashData(file.Value)).ToLowerInvariant())), [], [], []);
         }
         private static XElement Leaf(string id, string href) => new("leaf", new XAttribute("ID", id), new XAttribute("operation", "new"), new XAttribute("checksum", new string('0', 32)), new XAttribute("checksum-type", "md5"), new XAttribute(XName.Get("href", "http://www.w3c.org/1999/xlink"), href), new XElement("title", id));
@@ -293,7 +486,7 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
         public PackageInputManifest Manifest { get; }
         public string? ArchiveSha256 => null;
         public string InputDigest => Manifest.Digest;
-        public PackageReadLimits Limits { get; } = new();
+        public PackageReadLimits Limits { get; set; } = new();
         public Stream OpenRead(string path) => Armed ? throw new InvalidOperationException("Use frozen XML only.") : new MemoryStream(_files[path], false);
         public Task VerifyUnchangedAsync(CancellationToken cancellationToken = default) => Armed ? throw new InvalidOperationException("Use frozen identity only.") : Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
