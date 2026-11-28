@@ -3056,7 +3056,7 @@
         "status": "Partial",
         "internalRuleIds": ["FDA47-5201"],
         "evidence": ["src/RATools.Application/PackageValidation/FdaPdfCorruptHyperlinkRule.cs", "tests/RATools.Tests/PackageValidation/FdaPdfCorruptHyperlinkRuleTests.cs"],
-        "note": "Qualified current page-Link GoToR references are associated with independently capture-bound existing PDFs having typed definite content-format opening failures. Either observation order and shared limits retain known failure. Missing files, unselected history, generic parse errors, encryption, I/O and resource limits do not prove corruption. Other actions/formats, annotation variants, historical source PDFs and complete parser qualification remain incomplete; no Pass is emitted."
+        "note": "Qualified current page-Link GoToR references are associated with independently capture-bound existing PDFs having typed definite content-format opening failures. Complete bounded source object-path uniqueness scanning excludes duplicate/conflicting targets or page ownership and unlocated observations before publication or deferred association, preserving independent unique links. Either observation order and shared limits retain known failure. Missing files, unselected history, generic parse errors, encryption, I/O and resource limits do not prove corruption. Other actions/formats, annotation variants, historical source PDFs and complete parser qualification remain incomplete; no Pass is emitted. Final seven-class Windows regression 351/351, including 61 FDA5201 cases with 16 new conflict/budget/location cases, and main-agent bounded read-only review passed without subagents."
       }
     },
     {
