@@ -228,6 +228,136 @@ public sealed class FdaPdfInactiveHyperlinkRuleTests
         Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConflictingInactiveLinkOwnershipCannotAuthorizeFinding(bool independent)
+    {
+        var fixture = await Fixture(Build("inactive"));
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var links = new List<PdfInactiveHyperlink> { new("page[1]/annotation[1]", 1), new("page[1]/annotation[1]", 2) };
+        if (independent) links.Add(new("page[1]/annotation[2]", 1));
+        var basics = new PdfInspectionResult("1.4", false, false, true, true, [], false, [], PageCount: 1);
+        var facts = new PackagePdfFacts(basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            qualifiedPageCount: 1, inactiveHyperlinks: links);
+        var run = new FdaPdfInactiveHyperlinkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 10);
+        var check = run.Finish(false)!;
+        Assert.Equal(independent ? CheckStatus.Fail : CheckStatus.NotEvaluated, check.Status);
+        Assert.Equal(independent ? 1 : 0, check.Findings.Count);
+        if (independent) Assert.Equal("page[1]/annotation[2]", Assert.Single(check.Findings).Location.FieldPath);
+        links.Reverse();
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var reversed = new PackagePdfFacts(basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+                qualifiedPageCount: 1, inactiveHyperlinks: links);
+            var bounded = new FdaPdfInactiveHyperlinkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            bounded.Observe(new(file.LogicalPath, reversed, file.Sha256), remaining);
+            Assert.Equal(independent ? remaining : 0, bounded.FindingCount);
+        }
+    }
+
+    [Theory]
+    [InlineData("entry")]
+    [InlineData("inventory")]
+    [InlineData("annotation")]
+    [InlineData("return")]
+    [InlineData("inventory-return")]
+    public void ReaderCancellationCannotBecomeEmptyEvidence(string stage)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var reference = new IndirectReferenceToken(new(6, 0));
+        var page = new DictionaryToken(new Dictionary<NameToken, IToken> { [NameToken.Create("Annots")] = new ArrayToken([reference]) });
+        var calls = 0;
+        IToken? Resolve(IToken? value)
+        {
+            calls++;
+            if (stage is "inventory" or "inventory-return" || value is IndirectReferenceToken)
+            {
+                cancellation.Cancel();
+                if (stage is "return" or "inventory-return") return null;
+                throw new IOException("opaque");
+            }
+            return value;
+        }
+        var reader = new PdfPigPackageHyperlinkReader(Resolve, new(), cancellation.Token);
+        if (stage == "entry") cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(stage == "entry" ? [] : [page],
+            stage == "entry" ? new Dictionary<IndirectReference, int>() : new Dictionary<IndirectReference, int> { [new(3, 0)] = 1 },
+            stage == "entry" ? null : 1));
+        Assert.Equal(stage == "entry" ? 0 : stage is "inventory" or "inventory-return" ? 1 : 2, calls);
+        Assert.Empty(reader.MultipleActions); Assert.Empty(reader.ExternalHyperlinks);
+        Assert.Empty(reader.InactiveHyperlinks); Assert.Empty(reader.NonInheritingZooms);
+    }
+
+    [Theory]
+    [InlineData("io", false)]
+    [InlineData("ordinary", false)]
+    [InlineData("limit", false)]
+    [InlineData("changed", false)]
+    [InlineData("cancel", false)]
+    [InlineData("io", true)]
+    [InlineData("ordinary", true)]
+    [InlineData("limit", true)]
+    [InlineData("changed", true)]
+    [InlineData("cancel", true)]
+    public void ReaderFailureKindsRetainTheirBoundaries(string kind, bool annotationStage)
+    {
+        var reference = new IndirectReferenceToken(new(6, 0));
+        var page = new DictionaryToken(new Dictionary<NameToken, IToken> { [NameToken.Create("Annots")] = new ArrayToken([reference]) });
+        Exception failure = kind switch
+        {
+            "io" => new IOException("opaque"), "ordinary" => new InvalidOperationException("opaque"),
+            "limit" => new PdfInspectionLimitException("opaque"), "changed" => new PackageInputChangedException("synthetic"),
+            _ => new OperationCanceledException()
+        };
+        IToken? Resolve(IToken? value) => !annotationStage || value is IndirectReferenceToken ? throw failure : value;
+        var reader = new PdfPigPackageHyperlinkReader(Resolve, new(), CancellationToken.None);
+        IReadOnlyList<PdfHyperlinkFileTarget> Read() => reader.Read([page], new Dictionary<IndirectReference, int> { [new(3, 0)] = 1 }, 1);
+        if (kind == "changed") Assert.Same(failure, Assert.Throws<PackageInputChangedException>(() => Read()));
+        else if (kind == "cancel") Assert.Same(failure, Assert.ThrowsAny<OperationCanceledException>(() => Read()));
+        else Assert.Empty(Read());
+        Assert.Empty(reader.MultipleActions); Assert.Empty(reader.ExternalHyperlinks);
+        Assert.Empty(reader.InactiveHyperlinks); Assert.Empty(reader.NonInheritingZooms);
+    }
+
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData("", 1)]
+    [InlineData(" ", 1)]
+    [InlineData("page[1]/annotation[1]", 0)]
+    [InlineData("page[1]/annotation[2]", 2)]
+    public async Task DuplicateOrUnlocatedInactiveLinksDoNotAuthorizeExtraFindings(string? otherPath, int expected)
+    {
+        var fixture = await Fixture(Build("inactive"));
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var basics = new PdfInspectionResult("1.4", false, false, true, true, [], false, [], PageCount: 1);
+        var facts = new PackagePdfFacts(basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            qualifiedPageCount: 1, inactiveHyperlinks: [new(otherPath!, 1), new("page[1]/annotation[1]", 1)]);
+        var run = new FdaPdfInactiveHyperlinkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 10);
+        Assert.Equal(expected, run.FindingCount);
+        Assert.Equal(expected > 0 ? CheckStatus.Fail : CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IncompleteInactiveLinkIdentityScanCannotPublish(bool conflictLast)
+    {
+        var baseline = await Fixture(Build("inactive"));
+        var fixture = await Fixture(Build("inactive"), limits: new PackageReadLimits { MaxPdfObjects = baseline.Input.Packages.Target.Manifest.Files.Count + 3 });
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var basics = new PdfInspectionResult("1.4", false, false, true, true, [], false, [], PageCount: 1);
+        var facts = new PackagePdfFacts(basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            qualifiedPageCount: 1, inactiveHyperlinks: [new("page[1]/annotation[1]", 1), new("page[1]/annotation[2]", 1),
+                new(conflictLast ? "page[1]/annotation[1]" : "page[1]/annotation[3]", 2)]);
+        var run = new FdaPdfInactiveHyperlinkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 10);
+        Assert.Equal(CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+        Assert.Equal(0, run.FindingCount);
+    }
+
     private static Task<PackagePdfInspection> Run(FixtureData fixture) => new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
     private sealed record FixtureData(PackageDeliveryInput Input, PackageFileInspection Files, PackageStandardsContext Context);
     private static async Task<FixtureData> Fixture(byte[]? pdf, string? date = "2026-11-26", PackageReadLimits? limits = null, bool missingSource = false)

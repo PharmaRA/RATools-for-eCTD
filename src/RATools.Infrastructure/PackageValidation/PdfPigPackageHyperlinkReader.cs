@@ -28,6 +28,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
         NonInheritingZooms = [];
         try
         {
+            token.ThrowIfCancellationRequested();
             if (qualifiedPageCount is null or < 1 || qualifiedPageCount != pages.Count || pageNumbers.Count != pages.Count) return [];
             var entries = 0;
             for (var pageIndex = 0; pageIndex < pages.Count; pageIndex++)
@@ -98,10 +99,12 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                     }
                     catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
                     {
+                        token.ThrowIfCancellationRequested();
                         // One unresolved annotation cannot establish a target, or erase another known annotation.
                     }
                 }
             }
+            token.ThrowIfCancellationRequested();
             var files = candidates.Where(candidate => references[candidate.Reference] == 1).Select(candidate => candidate.Target).ToArray();
             MultipleActions = actions.Where(action => references[action.Reference] == 1).Select(action => action.Count).ToArray();
             ExternalHyperlinks = external.Where(link => references[link.Reference] == 1).Select(link => link.Link).ToArray();
@@ -111,6 +114,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or PackageInputChangedException))
         {
+            token.ThrowIfCancellationRequested();
             // Incomplete inventory cannot establish unique annotation ownership.
             return [];
         }
@@ -188,7 +192,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
     }
 
     private void Tick() { token.ThrowIfCancellationRequested(); if (_work-- <= 0) throw new PdfInspectionLimitException("Hyperlink identity budget exceeded."); }
-    private IToken? Resolve(IToken? value) { Tick(); return resolve(value); }
+    private IToken? Resolve(IToken? value) { Tick(); var result = resolve(value); token.ThrowIfCancellationRequested(); return result; }
     private string? Name(IToken? value) => (Resolve(value) as NameToken)?.Data;
     private static string? Text(IToken? value) => value switch { StringToken text => text.Data, HexToken text => text.Data, _ => null };
     private static bool Has(DictionaryToken dictionary, string name) => dictionary.ContainsKey(NameToken.Create(name));

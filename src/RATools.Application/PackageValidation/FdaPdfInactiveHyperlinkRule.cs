@@ -50,10 +50,17 @@ internal static class FdaPdfInactiveHyperlinkRule
                 document.CapturedSha256 != captured.Sha256 || document.Facts is not { } facts ||
                 facts.ContentProcessing != PdfContentProcessingStatus.Processed || facts.Basics.ParseError is not null ||
                 facts.Basics.PageCount is null or < 1 || facts.Basics.IsEncrypted || facts.QualifiedPageCount != facts.Basics.PageCount) return;
+            var paths = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var link in facts.InactiveHyperlinks)
+            {
+                _token.ThrowIfCancellationRequested(); if (_work-- <= 0) return;
+                if (string.IsNullOrWhiteSpace(link.ObjectPath)) continue;
+                paths[link.ObjectPath] = paths.GetValueOrDefault(link.ObjectPath) + 1;
+            }
             foreach (var link in facts.InactiveHyperlinks)
             {
                 _token.ThrowIfCancellationRequested(); if (_work-- <= 0 || remaining <= 0) return;
-                if (string.IsNullOrWhiteSpace(link.ObjectPath) || link.PageNumber < 1 || link.PageNumber > facts.QualifiedPageCount) continue;
+                if (string.IsNullOrWhiteSpace(link.ObjectPath) || paths[link.ObjectPath] != 1 || link.PageNumber < 1 || link.PageNumber > facts.QualifiedPageCount) continue;
                 _findings.Add(new(RuleId, CheckStatus.Fail, _rule.Severity, RuleId,
                     "A qualified page hyperlink has explicitly absent action, destination and additional-action keys; a structure-parent index does not supply activation.",
                     new(_input.Packages.Target.Manifest.SequenceNumber, document.LogicalPath, FieldPath: link.ObjectPath,
