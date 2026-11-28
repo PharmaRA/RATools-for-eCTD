@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1500第四轮：keywords身份冲突隔离（仍Partial，主代理限定只读自审及终态核对通过）。** 1425已提交`bed4a0d`。keywords消费前增加有界展开名称唯一性扫描，重复/长短冲突不授权关键词finding，也不消耗独立标题所需字符/finding额度。512边界、ASCII/基本汉字范围、原始值与截断标题保留语义不变。
+
+red四项全败，重复keywords误Fail或多报一条finding；candidate七类 **293/293、0失败/跳过**（绑定58含新增10、真实文本54、XML42、生命周期49、区域50、文件28、交付12），覆盖同值/异值重复、反向属性顺序、基本汉字、独立标题、默认重复、同名异命名空间、错误Name、精确工作预算及零/一条finding额度。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1500-keywords-conflict-candidate-20261128`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及顶层build/test退出0；两进程树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。6交付/直接依赖输入SHA绑定；manifest SHA`58b5baca80efb5570dc795dcc84f3de701a8013c6c8d40c7e8ebbbab45219fe3`、TRX SHA`bd23260b58ce8f528a057d37f86e49e4cd9e30cb49e9c869f76081752c4e2e99`；目录167条canonical SHA`58049f02a26f18d80dca6eccedb96b52d239b88764a780b725fcb1fe61fa8198`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1500-keywords-conflict-*-20261128`和`backups/fda1500-keywords-conflict-20261128/evidence/`，bin/obj仅回收。file-v124、PDF-validator-v50、PdfPig适配器v43，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。其他Unicode/文本范围依赖继续留队；下一按序1544及后续可执行项，已Implemented规则不重开。
+
 **FDA1425：共用校验和属性入口的观察绑定防护（仍Partial，主代理限定只读自审及终态核对通过）。** 1362已提交`721852b`。重复目标XML与规则/资产/限额冲突不再授权finding或抛SingleOrDefault异常；共用入口要求唯一目标XML及输入/规则/资产/限额摘要一致，防止实际调用在1408阶段先抛异常。1408/1425/1426的业务取值、共享finding顺序和中断快照语义不变；不重开1408/1426的监管范围资格。
 
 首red因新测试using位置错误构建失败、未执行测试；修正后red2五项1过4败，正常缺checksum对照通过，重复XML抛异常及三类摘要冲突误Fail得到复现。candidate八类 **205/205、0失败/跳过**（新增绑定23、原1425为26、1408为29、1426为29、中断16、XML42、文件28、交付12）。覆盖完整三规则实际入口、缺/重复/错profile/无关XML、生命周期摘要、finding额度和取消初始快照。主代理限定只读自审通过，无子代理，candidate即最终证据。

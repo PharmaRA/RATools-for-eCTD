@@ -72,7 +72,7 @@ internal static class FdaTextLengthRule
                 if (work-- <= 0 || findings.Count >= remaining) break;
                 if (leaf is not { LocalName: "leaf", NamespaceUri.Length: 0 } || !Rooted(leaf, root, elements, limits.MaxXmlDepth, ref work, token)) continue;
                 var leafId = leaf.Attributes.GetValueOrDefault("ID") is { LocalName: "ID", NamespaceUri: "" } id ? id.Value : null;
-                var keywords = leaf.Attributes.GetValueOrDefault("keywords");
+                var keywords = UniqueKeywords(leaf, ref work, token);
                 if (keywords is { LocalName: "keywords", NamespaceUri: "", IsDefault: false, ExplicitValue: { } value } &&
                     TooLong(value, ref characters, token))
                     Add(value.Length, leaf.Location with { LeafId = leafId, FieldPath = "@keywords", Line = keywords.Line, Column = keywords.Column });
@@ -101,6 +101,20 @@ internal static class FdaTextLengthRule
         }
         yield return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : CheckStatus.NotEvaluated,
             "Only overlength current leaf titles and explicit keywords composed of printable ASCII or basic CJK (U+4E00-U+9FFF) are qualified. These values have equal UTF-16, scalar and grapheme counts. Retained overlength evidence survives incomplete reading; other Unicode counting, other text scopes and complete compliance remain unqualified. No Pass is emitted.", findings);
+    }
+
+    private static ParsedXmlAttributeValue? UniqueKeywords(ParsedXmlElement element, ref int work, CancellationToken token)
+    {
+        ParsedXmlAttributeValue? selected = null;
+        foreach (var attribute in element.Attributes.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (work-- <= 0) return null;
+            if (attribute.LocalName != "keywords" || attribute.NamespaceUri.Length != 0) continue;
+            if (selected is not null) return null;
+            selected = attribute;
+        }
+        return selected is { Name: "keywords" } ? selected : null;
     }
 
     private static bool TooLong(string value, ref long characters, CancellationToken token)
