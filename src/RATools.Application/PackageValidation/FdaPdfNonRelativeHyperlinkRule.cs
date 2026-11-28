@@ -50,12 +50,19 @@ internal static class FdaPdfNonRelativeHyperlinkRule
                 document.CapturedSha256 != captured.Sha256 || document.Facts is not { } facts ||
                 facts.ContentProcessing != PdfContentProcessingStatus.Processed || facts.Basics.ParseError is not null ||
                 facts.Basics.PageCount is null or < 1 || facts.Basics.IsEncrypted || facts.QualifiedPageCount != facts.Basics.PageCount) return;
+            var paths = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var link in facts.HyperlinkFiles)
+            {
+                _token.ThrowIfCancellationRequested(); if (_work-- <= 0) return;
+                if (string.IsNullOrWhiteSpace(link.ObjectPath)) continue;
+                paths[link.ObjectPath] = paths.GetValueOrDefault(link.ObjectPath) + 1;
+            }
             foreach (var link in facts.HyperlinkFiles)
             {
                 _token.ThrowIfCancellationRequested(); if (_work-- <= 0 || remaining <= 0) return;
                 var file = link.FileSpecification;
                 // PDF file specifications are literal: do not URI-decode, trim, or use OS path rules.
-                if (string.IsNullOrWhiteSpace(link.ObjectPath) || link.PageNumber < 1 || link.PageNumber > facts.QualifiedPageCount ||
+                if (string.IsNullOrWhiteSpace(link.ObjectPath) || paths[link.ObjectPath] != 1 || link.PageNumber < 1 || link.PageNumber > facts.QualifiedPageCount ||
                     string.IsNullOrEmpty(file) || !file.StartsWith('/') || file.Length == 1 || file.EndsWith('/') || file.Contains('\\') || file.Contains(':') ||
                     file.Any(character => character is < ' ' or > '~')) continue;
                 _findings.Add(new(RuleId, CheckStatus.Fail, _rule.Severity, RuleId,

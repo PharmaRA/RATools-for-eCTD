@@ -3151,7 +3151,7 @@
         "status": "Partial",
         "internalRuleIds": ["FDA47-5215"],
         "evidence": ["src/RATools.Application/PackageValidation/FdaPdfNonRelativeHyperlinkRule.cs", "tests/RATools.Tests/PackageValidation/FdaPdfNonRelativeHyperlinkRuleTests.cs"],
-        "note": "Qualified current page-Link GoToR slash-rooted absolute file specifications establish non-relative links. Source page and capture qualification are required. Literal file values are not URI-decoded, trimmed or interpreted with local OS rules; findings retain classification only. URI/platform/drive variants, other encodings/actions, annotation variants, historical sources and complete referenced-guidance qualification remain incomplete; no Pass is emitted."
+        "note": "Qualified current page-Link GoToR slash-rooted absolute file specifications establish non-relative links. Source page and capture qualification are required. Frozen observations additionally require complete bounded object-path uniqueness; duplicate/conflicting targets or page ownership and empty locations cannot authorize findings, while independent links remain eligible. Literal file values are not URI-decoded, trimmed or interpreted with local OS rules; findings retain classification only. URI/platform/drive variants, other encodings/actions, annotation variants, historical sources and complete referenced-guidance qualification remain incomplete; no Pass is emitted. Second-round seven-class Windows regression 371/371, including 58 FDA5215 cases (11 new), and main-agent bounded read-only review passed without subagents."
       }
     },
     {

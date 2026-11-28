@@ -4533,7 +4533,7 @@
       "requiredForReadiness": true,
       "allowsManualClosure": false,
       "implementationStatus": "Partial",
-      "implementationNote": "Requires independent page-Link identity, complete source-page qualification and capture binding. File specifications are literal, never URI-decoded, trimmed or interpreted with local OS path rules; new findings retain classification only. URI/platform/drive variants, other file/action encodings, annotation variants, historical source PDFs and complete referenced-guidance qualification remain incomplete; no Pass is emitted.",
+      "implementationNote": "Requires independent page-Link identity, complete source-page qualification and capture binding. Frozen file-target observations require a complete bounded object-path uniqueness scan; duplicate or conflicting targets/page ownership and empty locations cannot authorize findings, while independent links remain eligible. File specifications are literal, never URI-decoded, trimmed or interpreted with local OS path rules; new findings retain classification only. URI/platform/drive variants, other file/action encodings, annotation variants, historical source PDFs and complete referenced-guidance qualification remain incomplete; no Pass is emitted.",
       "positiveFixtures": ["tests/RATools.Tests/PackageValidation/FdaPdfNonRelativeHyperlinkRuleTests.cs"],
       "negativeFixtures": ["tests/RATools.Tests/PackageValidation/FdaPdfNonRelativeHyperlinkRuleTests.cs"],
       "componentEvidence": ["src/RATools.Application/PackageValidation/FdaPdfNonRelativeHyperlinkRule.cs", "src/RATools.Infrastructure/PackageValidation/PdfPigPackageHyperlinkReader.cs"],
