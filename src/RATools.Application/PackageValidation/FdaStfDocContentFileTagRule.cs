@@ -21,6 +21,10 @@ internal static class FdaStfDocContentFileTagRule
         if (context.SelectionDate < new DateOnly(2008, 3, 10))
             return new(RuleId, CheckStatus.NotApplicable, "The selected date precedes the effective date of FDA 1918.");
         if (!context.HasArchivedOfficialSource(BundledOfficialSources.StfSpecification)) return Unknown("The captured STF specification is required.");
+        if (lifecycle.InputDigest != packages.Target.InputDigest || lifecycle.HistoryManifestDigest != packages.Baseline.Digest ||
+            lifecycle.RulesDigest != context.Catalog.Digest || lifecycle.AssetManifestDigest != context.Assets.Digest ||
+            lifecycle.LimitsDigest != packages.Target.Limits.Digest())
+            return Unknown("Lifecycle facts must match the selected capture, history, rules, assets and limits.");
         var bindings = PackageStfBindingReader.Read(packages, lifecycle, context, cancellationToken);
         var incomplete = !bindings.TargetScopeComplete;
         var applicable = false;
@@ -30,6 +34,7 @@ internal static class FdaStfDocContentFileTagRule
         var work = packages.Target.Limits.MaxXmlNodes;
         try
         {
+            var candidates = new List<(ParsedStudyTaggingFile Document, string InputDigest, string SourceId, bool IsTarget)>();
             foreach (var bound in bindings.Documents)
             {
                 Tick();
@@ -42,6 +47,41 @@ internal static class FdaStfDocContentFileTagRule
                     selected = true;
                 }
                 if (!selected) continue;
+                candidates.Add((bound.Document, bound.InputDigest, bound.SourceId, bound.IsTarget));
+            }
+            var targetXml = new List<PackageXmlInspection>();
+            foreach (var xml in lifecycle.XmlInspections)
+            {
+                Tick();
+                if (xml.InputDigest == packages.Target.InputDigest && xml.ProfileSnapshotId == lifecycle.ProfileSnapshotId) targetXml.Add(xml);
+            }
+            if (targetXml.Count == 1 && targetXml[0].RulesDigest == context.Catalog.Digest &&
+                targetXml[0].AssetManifestDigest == context.Assets.Digest && targetXml[0].LimitsDigest == packages.Target.Limits.Digest())
+            {
+                var xml = targetXml[0];
+                if (xml.StudyTaggingFiles.RegionalMisclassificationCandidates.Count > 0)
+                {
+                    incomplete = true; // Recovery never qualifies ordinary inventory or the failed regional backbone.
+                    var files = new Dictionary<string, PackageInputFile>(StringComparer.Ordinal);
+                    foreach (var file in packages.Target.Manifest.Files)
+                    {
+                        Tick();
+                        if (!files.TryAdd(file.LogicalPath, file)) return Unknown("Captured file identities are ambiguous.");
+                    }
+                    foreach (var document in xml.StudyTaggingFiles.RegionalMisclassificationCandidates)
+                    {
+                        Tick();
+                        if (!document.LogicalPath.StartsWith(targetNumber + "/", StringComparison.Ordinal) ||
+                            !files.TryGetValue(document.LogicalPath, out var captured) || captured.Sha256 != document.CapturedSha256 ||
+                            !QualifiedRecovery(xml, document)) continue;
+                        candidates.Add((document, packages.Target.InputDigest, packages.Target.SourceId, true));
+                    }
+                }
+            }
+            else incomplete = true;
+            foreach (var bound in candidates)
+            {
+                Tick();
                 var document = bound.Document;
                 var observations = 0;
                 foreach (var xml in lifecycle.XmlInspections)
@@ -49,6 +89,7 @@ internal static class FdaStfDocContentFileTagRule
                     Tick();
                     if (xml.InputDigest != bound.InputDigest) continue;
                     foreach (var observed in xml.StudyTaggingFiles.Documents) { Tick(); if (observed.LogicalPath == document.LogicalPath) observations++; }
+                    foreach (var observed in xml.StudyTaggingFiles.RegionalMisclassificationCandidates) { Tick(); if (observed.LogicalPath == document.LogicalPath) observations++; }
                 }
                 if (observations != 1 || !document.ReadComplete || document.DtdStatus != CheckStatus.Pass)
                 { incomplete = true; continue; }
@@ -182,7 +223,38 @@ internal static class FdaStfDocContentFileTagRule
         catch (FileTagWorkLimitException) { incomplete = true; }
         cancellationToken.ThrowIfCancellationRequested();
         return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : applicable ? CheckStatus.Pass : CheckStatus.NotApplicable,
-            "Checked direct file-tag presence per complete doc-content occurrence. Ancestor content-block tag inheritance remains unqualified; tag values and multiple tags are separate checks.", findings);
+            "Checked direct file-tag presence per complete doc-content occurrence, including separately qualified current regional-misclassification observations. Recovery does not qualify ordinary inventory. Ancestor content-block tag inheritance remains unqualified; tag values and multiple tags are separate checks.", findings);
+
+        bool QualifiedRecovery(PackageXmlInspection xml, ParsedStudyTaggingFile document)
+        {
+            if (!document.ReadComplete || document.DtdStatus != CheckStatus.Pass ||
+                !context.Assets.Assets.TryGetValue("stf-dtd", out var asset) ||
+                asset.Sha256 != "e6d47695501e263534a89a2b7bf7018c92e12a11c3dd82fc1d0c462bfa52c81f" ||
+                asset.LogicalPath != "util/dtd/ich-stf-v2-2.dtd") return false;
+            ParsedBackbone? regional = null;
+            foreach (var backbone in xml.Backbones)
+            {
+                Tick();
+                if (backbone.LogicalPath != document.LogicalPath) continue;
+                if (regional is not null) return false;
+                regional = backbone;
+            }
+            if (regional is null || regional.Kind != BackboneKind.UsRegional || regional.ProfileSnapshotId != lifecycle.ProfileSnapshotId ||
+                regional.ReadComplete || regional.DtdStatus == CheckStatus.Pass || regional.Elements.Count != 0) return false;
+            var pinned = false;
+            foreach (var resolved in document.ResolvedAssets) { Tick(); if (resolved == "stf-dtd") pinned = true; }
+            ParsedXmlElement? root = null;
+            foreach (var element in document.Elements)
+            {
+                Tick();
+                if (element.ParentPath is not null) continue;
+                if (root is not null) return false;
+                root = element;
+            }
+            return pinned && root is { Name: "ectd:study", LocalName: "study", NamespaceUri: "http://www.ich.org/ectd" } &&
+                root.Location.SequenceNumber == targetNumber && root.Location.LogicalPath == document.LogicalPath &&
+                root.Location.NodePath == root.NodePath;
+        }
 
         string? Explicit(ParsedXmlElement element, string name, string ns)
         {

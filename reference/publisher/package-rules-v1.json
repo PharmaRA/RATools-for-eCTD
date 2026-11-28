@@ -3697,7 +3697,7 @@
       "requiredForReadiness": true,
       "allowsManualClosure": false,
       "implementationStatus": "Partial",
-      "implementationNote": "Detects absent direct file-tag elements when complete, bidirectionally consistent doc-content structure has no ancestor block tag. Ancestor content-block tag inheritance remains unqualified and does not pass or create a speculative omission. Sibling tags never satisfy another document; invalid/truncated evidence remains unevaluated. Tag values and multiple-tag restrictions are separate.",
+      "implementationNote": "Detects absent direct file-tag elements when complete, bidirectionally consistent doc-content structure has no ancestor block tag, including separately qualified current regional-misclassification observations bound to capture, actual root/location, pinned DTD and a unique failed rootless regional read. Ordinary/recovered identity conflicts remain unknown; recovery never authorizes whole-scope Pass. Ancestor content-block tag inheritance remains unqualified and does not pass or create a speculative omission. Sibling tags never satisfy another document; invalid/truncated evidence remains unevaluated. Tag values and multiple-tag restrictions are separate.",
       "positiveFixtures": ["tests/RATools.Tests/PackageValidation/FdaStfDocContentFileTagRuleTests.cs"],
       "negativeFixtures": ["tests/RATools.Tests/PackageValidation/FdaStfDocContentFileTagRuleTests.cs", "tests/RATools.Tests/PackageValidation/FdaChecksumAttributeInterruptionTests.cs"],
       "componentEvidence": ["src/RATools.Application/PackageValidation/FdaStfDocContentFileTagRule.cs", "src/RATools.Application/PackageValidation/PackageStfBindingReader.cs"],

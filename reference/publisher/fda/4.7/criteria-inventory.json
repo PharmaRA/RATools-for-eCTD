@@ -1634,7 +1634,7 @@
           "tests/RATools.Tests/PackageValidation/FdaStfDocContentFileTagRuleTests.cs",
           "tests/RATools.Tests/PackageValidation/FdaChecksumAttributeInterruptionTests.cs"
         ],
-        "note": "Checks each complete, bidirectionally consistent doc-content for a direct file-tag. Definite omissions without ancestor block tags fail; possible ancestor-tag inheritance remains unevaluated pending normative qualification. Sibling tags cannot substitute, incomplete XML cannot establish absence, and tag value/multiplicity rules remain separate. Final selected Windows regression 815/815 and bounded code/evidence review passed."
+        "note": "Checks each complete, bidirectionally consistent doc-content for a direct file-tag, including separately qualified current regional-misclassification observations bound to capture, actual root/location, pinned DTD and a unique failed rootless regional read. Ordinary/recovered conflicts remain unknown; recovery cannot authorize whole-scope Pass. Definite omissions without ancestor block tags fail; possible ancestor-tag inheritance remains unevaluated. Sibling tags cannot substitute, incomplete XML cannot establish absence, and tag value/multiplicity rules remain separate. Latest eight-class Windows regression 444/444 including 102 direct-tag cases (52 new recovery cases) and bounded main-agent read-only review passed without subagents; coverage remains Partial."
       }
     },
     {
