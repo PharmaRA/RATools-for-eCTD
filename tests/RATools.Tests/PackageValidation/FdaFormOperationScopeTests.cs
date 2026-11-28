@@ -70,25 +70,97 @@ public sealed class FdaFormOperationScopeTests
         Assert.ThrowsAny<OperationCanceledException>(() => FdaFormOperationRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, cancellation.Token).ToArray());
     }
 
-    private sealed record FixtureData(Input Input, PackageLifecycleInspection Lifecycle, PackageStandardsContext Context);
-    private static async Task<FixtureData> Fixture(string scenario, string operation = "append", bool isDefault = false)
+    [Theory]
+    [InlineData("explicit", "append", CheckStatus.Fail)]
+    [InlineData("missing-raw", "append", CheckStatus.NotEvaluated)]
+    [InlineData("default", "append", CheckStatus.NotEvaluated)]
+    [InlineData("normalized", "append", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate", "append", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-conflict", "append", CheckStatus.NotEvaluated)]
+    [InlineData("derived", "append", CheckStatus.NotEvaluated)]
+    [InlineData("namespace-only", "append", CheckStatus.NotEvaluated)]
+    [InlineData("other-namespace", "append", CheckStatus.Fail)]
+    [InlineData("wrong-name", "append", CheckStatus.NotEvaluated)]
+    [InlineData("explicit", "new", CheckStatus.Pass)]
+    [InlineData("missing-raw", "new", CheckStatus.NotEvaluated)]
+    [InlineData("normalized", "new", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate", "new", CheckStatus.NotEvaluated)]
+    [InlineData("derived", "new", CheckStatus.NotEvaluated)]
+    [InlineData("explicit", "replace", CheckStatus.NotEvaluated)]
+    public async Task RawOperationEvidenceMustBeUniqueAndUnchanged(string variant, string operation, CheckStatus expected)
     {
-        var context = await Context.Value; var input = new Input(new() { MaxXmlDepth = scenario == "depth" ? 1 : 128, MaxXmlNodes = scenario == "budget" ? 1 : 500000 });
+        var fixture = await Fixture("valid", operation, attributeVariant: variant);
+        var result = Assert.Single(FdaFormOperationRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None));
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(expected == CheckStatus.Fail || variant == "explicit" && operation == "replace" ? 1 : 0, result.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData("missing-raw", false)]
+    [InlineData("missing-raw", true)]
+    [InlineData("duplicate", false)]
+    [InlineData("duplicate", true)]
+    [InlineData("normalized", false)]
+    [InlineData("normalized", true)]
+    public async Task UnknownOperationDoesNotHideIndependentFailure(string variant, bool independentFirst)
+    {
+        var fixture = await Fixture("independent", attributeVariant: variant, independentFirst: independentFirst);
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var result = Assert.Single(FdaFormOperationRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, remaining, CancellationToken.None));
+            Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, result.Status);
+            Assert.Equal(remaining, result.Findings.Count);
+            if (remaining == 1) Assert.Equal("independent", Assert.Single(result.Findings).Location.LeafId);
+        }
+    }
+
+    [Theory]
+    [InlineData(10, CheckStatus.NotEvaluated)]
+    [InlineData(11, CheckStatus.Fail)]
+    public async Task RawOperationScanConsumesWork(int maximumNodes, CheckStatus expected)
+    {
+        var fixture = await Fixture("valid", maximumNodes: maximumNodes);
+        var result = Assert.Single(FdaFormOperationRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None));
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, result.Findings.Count);
+    }
+
+    private sealed record FixtureData(Input Input, PackageLifecycleInspection Lifecycle, PackageStandardsContext Context);
+    private static async Task<FixtureData> Fixture(string scenario, string operation = "append", bool isDefault = false, string attributeVariant = "explicit",
+        bool independentFirst = false, int? maximumNodes = null)
+    {
+        var context = await Context.Value; var input = new Input(new() { MaxXmlDepth = scenario == "depth" ? 1 : 128, MaxXmlNodes = maximumNodes ?? (scenario == "budget" ? 1 : 500000) });
         const string path = "0001/m1/us/us-regional.xml";
+        var operationAttribute = new ParsedXmlAttributeValue("operation", "operation", "", operation, isDefault || attributeVariant == "default", 1, 1,
+            isDefault || attributeVariant is "default" or "missing-raw" ? null : attributeVariant == "normalized" ? " " + operation + " " : operation);
+        var attributes = new List<ParsedXmlAttributeValue> { operationAttribute };
+        if (attributeVariant is "duplicate" or "duplicate-conflict") attributes.Add(operationAttribute with
+            { Name = "alias-operation", Value = attributeVariant == "duplicate" ? operation : "delete", ExplicitValue = attributeVariant == "duplicate" ? operation : "delete" });
+        if (attributeVariant == "namespace-only") attributes[0] = operationAttribute with { NamespaceUri = "urn:other" };
+        if (attributeVariant == "wrong-name") attributes[0] = operationAttribute with { Name = "alias-operation" };
+        if (attributeVariant == "other-namespace") attributes.Add(operationAttribute with { Name = "other:operation", NamespaceUri = "urn:other", Value = "delete", ExplicitValue = "delete" });
         var elements = new List<ParsedXmlElement>
         {
             Element("/root", null, scenario is "wrong-root" or "wrong-root-empty" ? "other" : "fda-regional", scenario == "wrong-root-namespace" ? "urn:other" : "http://www.ich.org/fda"),
             Element("/root/m1", scenario == "cycle" ? "/root/m1/cover" : "/root", "m1-regional", scenario == "parent-namespace" ? "urn:other" : ""),
             Element("/root/m1/cover", scenario == "missing-parent" ? "/missing" : "/root/m1", "m1-2-cover-letters"),
             Element("/root/m1/cover/leaf", "/root/m1/cover", "leaf", scenario == "leaf-namespace" ? "urn:other" : "",
-                [new("operation", "operation", "", operation, isDefault, 1, 1, isDefault ? null : operation)])
+                attributes.ToArray())
         };
         if (scenario == "missing-leaf") elements.RemoveAt(3);
         if (scenario == "duplicate-element") elements.Add(elements[1]);
         if (scenario == "multiple-roots") elements.Add(Element("/other-root", null, "other"));
-        var leaf = new ParsedPackageLeaf("/root/m1/cover/leaf", "/root/m1/cover", "form", null, "Form", operation, null, "form.pdf", null, null, null, null, true, false,
+        var leaf = new ParsedPackageLeaf("/root/m1/cover/leaf", "/root/m1/cover", "form", null, "Form", attributeVariant == "derived" ? "delete" : operation, null, "form.pdf", null, null, null, null, true, false,
             new("0001", scenario == "leaf-location" ? "0001/index.xml" : path, LeafId: "form", NodePath: "/root/m1/cover/leaf"));
         var leaves = new List<ParsedPackageLeaf> { leaf };
+        if (scenario == "independent")
+        {
+            const string independentPath = "/root/m1/cover/independent";
+            elements.Add(Element(independentPath, "/root/m1/cover", "leaf", attributes: [new("operation", "operation", "", "append", false, 2, 1, "append")]));
+            var independent = leaf with { NodePath = independentPath, Id = "independent", Operation = "append",
+                Location = leaf.Location with { NodePath = independentPath, LeafId = "independent" } };
+            if (independentFirst) leaves.Insert(0, independent); else leaves.Add(independent);
+        }
         if (scenario is "valid-empty" or "wrong-root-empty") { leaves.Clear(); elements.RemoveAt(3); }
         if (scenario == "unknown-after-fail") leaves.Add(leaf with { NodePath = "/missing-leaf", Location = leaf.Location with { NodePath = "/missing-leaf" } });
         var backbone = new ParsedBackbone(scenario == "historical-path" ? "0000/m1/us/us-regional.xml" : path,

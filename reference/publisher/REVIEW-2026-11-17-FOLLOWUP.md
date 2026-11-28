@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1038第三轮：原始操作属性证据门槛（仍Partial，主代理限定只读自审及终态核对通过）。** 5217已提交`af6ab3c`；返回队列前端，5/6/7既有业务资格依赖保留。1038要求operation按展开名称唯一、非默认，原始显式值/解析值/叶操作一致；属性枚举计入原工作预算，未知操作不隐藏独立确定错误。new和replace原语义、章节与主表单/附件边界不改。
+
+red五项2过3败，缺原文/规范化冲突/重复属性误Fail，显式与默认对照通过；candidate七类 **249/249、0失败/跳过**（Scope56含新增24、原1038为12、XML42、生命周期49、区域50、文件28、交付12）。覆盖new误Pass隔离、同值/异值重复、同名异命名空间、错误Name、原始/派生冲突、零/一条finding额度、两种观察顺序下独立错误保留及精确属性工作边界。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1038-scope-raw-operation-candidate-20261128`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及顶层build/test退出0；两进程树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。6交付/直接依赖输入SHA绑定；manifest SHA`6a727f2f3dea2f3284e9c1b2a00314a65bcd40a3ff602217f9f8c37122b8ac75`、TRX SHA`f690cf114cc17725602e538326486ce3cbb4a8f39f35d41c9b167d06b4042eea`；目录167条canonical SHA`84f3ff2c8270c5771a2ab2839aafbcd037a14734d40895633f97976000516c60`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1038-scope-raw-operation-*-20261128`和`backups/fda1038-raw-operation-20261128/evidence/`，bin/obj仅回收。file-v117、PDF-validator-v50、PdfPig适配器v43，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。主表单身份和replace例外继续留队；下一1085起算口径依赖保留，按序1102及后续可执行项。
+
 **FDA5217第三轮：超链接缩放类别及页归属冲突隔离（仍Partial，主代理限定只读自审及终态核对通过）。** 5215已提交`9f87764`。冻结缩放观察先完整有界扫描对象路径，类别/页归属冲突、重复及空定位不授权finding，独立链接保留。真实读取器、双来源、日期及Fit/XYZ零/null继承政策不变。
 
 red四项全败；candidate八类 **535/535、0失败/跳过**（5217为104含新增11、5117为98、5202为99、5205为91、5210为91、PDF管线23、解析器17、交付12），覆盖两类冲突、反向顺序、独立链接、同值重复、null/空串/空白定位、零/一条finding额度和预扫描工作不足。主代理限定只读自审通过，无子代理，candidate即最终证据。

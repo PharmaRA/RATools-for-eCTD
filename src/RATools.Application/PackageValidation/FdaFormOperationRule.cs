@@ -81,8 +81,8 @@ internal static class FdaFormOperationRule
                 var scope = IsFormOrCover(leaf, elements, limits.MaxXmlDepth, ref work, cancellationToken);
                 if (scope is null) { incomplete = true; continue; }
                 if (scope == false) continue;
-                var operation = elements[leaf.NodePath].Attributes.GetValueOrDefault("operation");
-                if (operation is not { LocalName: "operation", NamespaceUri: "", IsDefault: false, Value: "new" or "replace" or "delete" or "append" }) { incomplete = true; continue; }
+                var operation = ExplicitOperation(elements[leaf.NodePath], ref work, cancellationToken);
+                if (operation is null || operation.Value != leaf.Operation) { incomplete = true; continue; }
                 if (operation.Value == "new") continue;
                 var status = operation.Value == "replace" ? CheckStatus.NotEvaluated : CheckStatus.Fail;
                 if (status == CheckStatus.NotEvaluated) incomplete = true;
@@ -102,6 +102,21 @@ internal static class FdaFormOperationRule
         }
         yield return new(RuleId, failed ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : CheckStatus.Pass,
             "Assessed explicit operations on target US application forms and cover letters. Replacement exceptions require review.", findings);
+    }
+
+    private static ParsedXmlAttributeValue? ExplicitOperation(ParsedXmlElement element, ref int work, CancellationToken token)
+    {
+        ParsedXmlAttributeValue? selected = null;
+        foreach (var attribute in element.Attributes.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (work-- <= 0) return null;
+            if (attribute.LocalName != "operation" || attribute.NamespaceUri.Length != 0) continue;
+            if (selected is not null) return null;
+            selected = attribute;
+        }
+        return selected is { Name: "operation", IsDefault: false, ExplicitValue: not null, Value: "new" or "replace" or "delete" or "append" } &&
+            selected.ExplicitValue == selected.Value ? selected : null;
     }
 
     private static bool? IsFormOrCover(ParsedPackageLeaf leaf, Dictionary<string, ParsedXmlElement> elements,
