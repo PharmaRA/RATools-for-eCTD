@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5217第三轮：超链接缩放类别及页归属冲突隔离（仍Partial，主代理限定只读自审及终态核对通过）。** 5215已提交`9f87764`。冻结缩放观察先完整有界扫描对象路径，类别/页归属冲突、重复及空定位不授权finding，独立链接保留。真实读取器、双来源、日期及Fit/XYZ零/null继承政策不变。
+
+red四项全败；candidate八类 **535/535、0失败/跳过**（5217为104含新增11、5117为98、5202为99、5205为91、5210为91、PDF管线23、解析器17、交付12），覆盖两类冲突、反向顺序、独立链接、同值重复、null/空串/空白定位、零/一条finding额度和预扫描工作不足。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda5217-zoom-conflict-candidate-20261128`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及顶层build/test退出0；两进程树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。6交付/直接依赖输入SHA绑定；manifest SHA`963b3593566438ca31cc4632367b3605fc51591dce07c771287b8c5aff94a06e`、TRX SHA`0c1191efbe7a952bd5e77e563ca2a71f8c3ef66a4b0bdb995b3dbef2339bd4e3`；目录167条canonical SHA`c24c6748e825b7bd288de513173e3f669e851b80de1f508807a6e48a5909890f`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda5217-zoom-conflict-*-20261128`和`backups/fda5217-zoom-conflict-20261128/evidence/`，bin/obj仅回收。PDF-validator-v50、PdfPig适配器v43、file-v116，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。内部/命名目标等依赖继续留队。本轮到队尾不等于完整覆盖；回到前端时5动态显示/主表单资格、6适用豁免、7适当表单/可填写性仍无新依据，下一可执行候选为1038原始operation证据门槛，先红测再实现。
+
 **FDA5215第二轮：非相对超链接目标及页归属冲突隔离（仍Partial，主代理限定只读自审及终态核对通过）。** 5210已提交`655e694`。冻结文件目标先完整有界扫描对象路径，同定位绝对/相对目标冲突、页归属冲突、重复和空定位不授权finding，独立链接保留。字面斜杠根路径、真实读取器和原路径隐私政策不变。
 
 red四项全败；candidate七类 **371/371、0失败/跳过**（5215为58含新增11、5115为54、5200为108、5202为99、PDF管线23、解析器17、交付12），覆盖两类冲突、反向顺序、独立链接、同值重复、null/空串/空白定位、零/一条finding额度和预扫描工作不足。主代理限定只读自审通过，无子代理，candidate即最终证据。
