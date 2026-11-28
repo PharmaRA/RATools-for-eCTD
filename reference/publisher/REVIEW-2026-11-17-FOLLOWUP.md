@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5202第三轮：超链接页码及源身份冲突隔离（仍Partial，主代理限定只读自审及终态核对通过）。** 5201已提交`67dbeab`。本项在源链接立即比较或延迟关联前完整、有界扫描对象路径，重复/目标页码冲突/源页归属冲突和空定位不授权越界finding，其他独立链接保留。该PDF独立已资格目标页数先保留，Fit/XYZ、页树和显式历史范围不变。
+
+red四项全败，冲突目标页码误Fail或多报一条finding；candidate七类 **367/367、0失败/跳过**（5202为99含新增16、5200为108、5201为61、5215为47、PDF管线23、解析器17、交付12），覆盖两种观察顺序、当前/历史目标、目标页码/源页归属冲突、独立链接、同值重复、null/空串/空白定位、零/一条finding额度与预扫描工作不足；限额夹具明确核对捕获SHA。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda5202-target-conflict-candidate-20261128`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及顶层build/test退出0；两进程树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。6交付/直接依赖输入SHA绑定；manifest SHA`c1db5d589ab56b5bf444a940a02e10282e73cc741c87ed8521edf8526a074604`、TRX SHA`a12e1d0b75bacea7dfebddf658ea563f11ff7f93404b42f2e353d8da325f2d71`；目录167条canonical SHA`26c78a3d28e8d5ac4c943c20948c07355836ab0552843dbc9c4ffa6d3ce40200`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda5202-target-conflict-*-20261128`和`backups/fda5202-target-conflict-20261128/evidence/`，bin/obj仅回收。PDF-validator-v45、PdfPig适配器v42、file-v116，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。命名目标/内部链接/其他模式与历史源资格继续留队；下一按序5203及后续项。
+
 **FDA5201第二轮：损坏超链接的源身份冲突隔离（仍Partial，主代理限定只读自审及终态核对通过）。** 5200已提交`2245f96`。本项在立即发布或延迟关联前完整、有界扫描源链接对象路径，重复/目标冲突/页号冲突和空定位不授权损坏finding，其他独立链接保留。目标InvalidContent分类、完整源页树、双端捕获和显式历史范围不变。
 
 red四项全败，冲突源链接误Fail或多报一条finding；candidate七类 **351/351、0失败/跳过**（5201为61含新增16、5200为108、5202为83、5215为47、PDF管线23、解析器17、交付12），覆盖两种观察顺序、当前/历史目标、目标/页号冲突、独立链接、同值重复、null/空串/空白定位、零/一条finding额度及预扫描工作不足；限额夹具明确核对复用事实的捕获SHA。主代理限定只读自审通过，无子代理，candidate即最终证据。

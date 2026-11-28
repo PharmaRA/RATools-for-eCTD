@@ -74,12 +74,19 @@ internal static class FdaPdfHyperlinkPageRule
                     }
             }
             if (!_current.Contains(document.LogicalPath) || facts.QualifiedPageCount != facts.Basics.PageCount) return;
+            var paths = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var link in facts.HyperlinkFiles)
+            {
+                _token.ThrowIfCancellationRequested(); if (_work-- <= 0) return;
+                if (string.IsNullOrWhiteSpace(link.ObjectPath)) continue;
+                paths[link.ObjectPath] = paths.GetValueOrDefault(link.ObjectPath) + 1;
+            }
             foreach (var link in facts.HyperlinkFiles)
             {
                 _token.ThrowIfCancellationRequested();
                 if (_work-- <= 0 || ++_links > _input.Packages.Target.Limits.MaxPdfLinks) return;
                 if (link.ZeroBasedPageIndex is not { } index || index < 0 || string.IsNullOrWhiteSpace(link.ObjectPath) ||
-                    string.IsNullOrWhiteSpace(link.FileSpecification) || link.PageNumber < 1 || link.PageNumber > facts.QualifiedPageCount) continue;
+                    paths[link.ObjectPath] != 1 || string.IsNullOrWhiteSpace(link.FileSpecification) || link.PageNumber < 1 || link.PageNumber > facts.QualifiedPageCount) continue;
                 var file = link.FileSpecification;
                 if (file.Contains('\\') || file.StartsWith('/') || file.Contains(':')) continue;
                 string? target;
