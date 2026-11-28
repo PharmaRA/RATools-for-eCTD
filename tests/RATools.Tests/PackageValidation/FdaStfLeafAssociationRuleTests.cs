@@ -13,6 +13,67 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaStfLeafAssociationRuleTests
 {
     [Theory]
+    [InlineData("explicit", CheckStatus.Fail)]
+    [InlineData("missing-raw", CheckStatus.NotEvaluated)]
+    [InlineData("normalized", CheckStatus.NotEvaluated)]
+    [InlineData("default", CheckStatus.NotEvaluated)]
+    public async Task InitialEmptyStfRequiresOriginalNewOperation(string scenario, CheckStatus expected)
+    {
+        var fixture = AlterInitialOperation(await Fixture("empty-new"), scenario);
+        var bindings = PackageStfBindingReader.Read(fixture.Packages, fixture.Lifecycle, fixture.Context, default);
+        var document = Assert.Single(bindings.Documents);
+        Assert.True(document.StructureComplete);
+        Assert.Empty(document.References);
+        if (scenario != "default") Assert.True(Assert.Single(document.Owners).Qualified);
+        var check = Inspect(fixture);
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData("missing-raw", "stf", 0)]
+    [InlineData("missing-raw", "stf", 1)]
+    [InlineData("missing-raw", "stf-b", 1)]
+    [InlineData("normalized", "stf", 1)]
+    [InlineData("normalized", "stf-b", 1)]
+    public async Task UnknownInitialOperationDoesNotHideAnotherEmptyStf(string scenario, string ownerId, int budget)
+    {
+        var fixture = AlterInitialOperation(await Fixture("two-empty"), scenario, ownerId);
+        var check = FdaStfLeafAssociationRule.Inspect(fixture.Packages, fixture.Lifecycle, fixture.Context, budget, default)!;
+        Assert.Equal(budget == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        if (budget == 0) Assert.Empty(check.Findings);
+        else Assert.Equal(ownerId == "stf" ? "0001/m4/study/stf-b.xml" : "0001/m4/study/stf-a.xml", Assert.Single(check.Findings).Location.LogicalPath);
+    }
+
+    [Theory]
+    [InlineData("resolved", "missing-raw", CheckStatus.Pass)]
+    [InlineData("resolved", "normalized", CheckStatus.Pass)]
+    [InlineData("invalid", "missing-raw", CheckStatus.Fail)]
+    [InlineData("invalid", "normalized", CheckStatus.Fail)]
+    [InlineData("empty-append", "missing-raw", CheckStatus.NotEvaluated)]
+    [InlineData("empty-replace", "normalized", CheckStatus.NotEvaluated)]
+    public async Task OriginalNewGateDoesNotChangeNonemptyOrRevisionInterpretation(string fixtureScenario, string attributeScenario, CheckStatus expected)
+        => Assert.Equal(expected, Inspect(AlterInitialOperation(await Fixture(fixtureScenario), attributeScenario)).Status);
+
+    private static FixtureData AlterInitialOperation(FixtureData fixture, string scenario, string ownerId = "stf")
+    {
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var index = Assert.Single(xml.Backbones, b => b.Kind == BackboneKind.Ich);
+        var elements = index.Elements.Select(element => new ParsedXmlElement(element.NodePath, element.ParentPath, element.Name,
+            element.LocalName, element.NamespaceUri, element.Attributes.Values.Select(attribute => element.Attribute("ID") == ownerId && attribute.Name == "operation" ?
+                attribute with { IsDefault = scenario == "default", ExplicitValue = scenario switch { "missing-raw" or "default" => null, "normalized" => " new ", _ => attribute.ExplicitValue } } : attribute),
+            element.Children, element.Text, element.Location));
+        var changedIndex = new ParsedBackbone(index.LogicalPath, index.ProfileSnapshotId, index.Kind, index.ReadComplete, index.DtdStatus,
+            index.DocumentTypeName, index.SystemIdentifier, index.PublicIdentifier, elements, index.Nodes, index.Leaves,
+            index.IdIndex.Values.SelectMany(ids => ids), index.ResolvedAssets);
+        var changed = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, xml.LimitsDigest,
+            xml.Backbones.Select(b => b == index ? changedIndex : b), xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles);
+        var lifecycle = new PackageLifecycleInspection(fixture.Packages, fixture.Lifecycle.ProfileSnapshotId, [changed],
+            fixture.Lifecycle.Events, fixture.Lifecycle.States, fixture.Lifecycle.Checks, fixture.Lifecycle.RulesDigest, fixture.Lifecycle.AssetManifestDigest);
+        return fixture with { Lifecycle = lifecycle };
+    }
+
+    [Theory]
     [InlineData("empty-new", CheckStatus.Fail, 1)]
     [InlineData("empty-block", CheckStatus.Fail, 1)]
     [InlineData("resolved", CheckStatus.Pass, 0)]

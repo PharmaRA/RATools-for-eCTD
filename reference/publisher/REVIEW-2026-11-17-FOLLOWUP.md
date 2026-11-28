@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1816第三轮：初始空STF的原始操作门槛（仍Partial，主代理限定只读自审及终态核对通过）。** 1799已提交`edc8f1c`。仅在初始空STF的new判据补`ExplicitValue="new"`，与既有修订前置原始操作判据一致；无新增扫描、工作预算和取消路径不变，不改直接标识修订继承逻辑。缺原文/规范化冲突不授权初始提交结论，独立确定错误继续保留。
+
+red四项2过2败，缺原文/规范化冲突误Fail，有效显式new和默认属性对照通过；candidate七类 **245/245、0失败/跳过**（关联62含新增15、修订36、生命周期49、中断16、XML42、文件28、交付12）。新增对照包含两个观察顺序下独立空STF错误、零/一条finding额度，非空已解析/无效引用和append/replace未知边界不变。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1816-identifier-revision-raw-initial-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。8交付/直接依赖输入SHA绑定；manifest SHA`f77db36c322f47a04544202b98fd2eb1d48acbeaf6c2ee60cc3f72d0e47c8cb2`、TRX SHA`8b8ba76f0afeb7c1aa7e14ea0cb2a872fcf88648de22059428d060a04b25071e`；目录167条canonical SHA`95376ff436301cb73aa2db523533c5a079b3df40ef4b58afec8b424a728b3150`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1816-identifier-revision-raw-initial-*-20261129`和`backups/fda1816-raw-initial-20261129/evidence/`，bin/obj仅回收。file-v128，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。长链/replace/缺上下文依赖保留；1850/1867已Implemented不重开，下一1884恢复STF文件名红测，字符适用性依赖继续留队。
+
 **FDA1799第三轮：恢复STF目标身份（仍Partial，主代理限定只读自审及终态核对通过）。** 1782已提交`d2bdeae`；1786日期化支持版本清单、1789跨实例研究关联依赖保留。普通来源STF通过精确骨架叶引用恢复目标时，新增当前捕获SHA、唯一XML/失败无根区域观察、实际根/定位与固定DTD门槛；普通/恢复同路径冲突隔离。仅增加局部目标身份，不混入共享普通集合、不伪造恢复来源引用结构，原内容叶原始属性/定位门槛保持。
 
 red四项2过2败，实际根及Resolved前提已满足后，完整/尾损恢复STF目标均漏报NE；未知根/普通XML对照保持NE。candidate八类 **387/387、0失败/跳过**（1799为83含新增38、绑定17、1901为134、STF读取55、中断16、XML42、文件28、交付12）。覆盖恢复拒绝矩阵、重复和跨集合冲突、独立普通违规、零/一条finding额度、取消快照和精确工作边界。主代理限定只读自审通过，无子代理，candidate即最终证据。

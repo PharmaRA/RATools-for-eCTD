@@ -111,7 +111,7 @@ internal static class FdaStfLeafAssociationRule
                 foreach (var element in documents[0].Elements) { Tick(); if (element.NodePath == owner.Leaf.NodePath) elements.Add(element); }
                 if (elements.Count != 1) return false;
                 var operation = elements[0].Attributes.GetValueOrDefault("operation");
-                if (operation is not { LocalName: "operation", NamespaceUri.Length: 0, IsDefault: false, Value: "new" }) return false;
+                if (operation is not { LocalName: "operation", NamespaceUri.Length: 0, IsDefault: false, Value: "new", ExplicitValue: "new" }) return false;
                 foreach (var attribute in elements[0].Attributes.Values)
                 {
                     Tick();
