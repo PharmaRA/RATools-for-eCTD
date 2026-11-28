@@ -38,15 +38,18 @@ internal static class FdaAttributeWhitespaceRule
         var xml = observations[0];
         var incomplete = xml.Backbones.Count == 0 ||
             !xml.StudyTaggingFiles.InventoryComplete ||
+            xml.StudyTaggingFiles.RegionalMisclassificationCandidates.Count > 0 ||
             !xml.Checks.Any(check => check.RuleId == "XML-OFFLINE" && check.Status == CheckStatus.Pass) ||
             !xml.Checks.Any(check => check.RuleId == "XML-LIMITS" && check.Status == CheckStatus.Pass) ||
             xml.Checks.SelectMany(check => check.Findings).Any(finding => finding.Code == "INVALID_REGIONAL_BACKBONE_REFERENCE");
         var findings = new List<ValidationFinding>();
         var work = limits.MaxXmlNodes;
         var documents = xml.Backbones.Select(document => (document.LogicalPath, ReadComplete: document.ReadComplete && document.ProfileSnapshotId == lifecycle.ProfileSnapshotId,
-                document.Elements, Leaves: (IEnumerable<ParsedPackageLeaf>)document.Leaves))
+                document.Elements, Leaves: (IEnumerable<ParsedPackageLeaf>)document.Leaves, Recovered: (ParsedStudyTaggingFile?)null))
             .Concat(xml.StudyTaggingFiles.Documents.Select(document => (document.LogicalPath, document.ReadComplete,
-                document.Elements, Leaves: Enumerable.Empty<ParsedPackageLeaf>()))).ToArray();
+                document.Elements, Leaves: Enumerable.Empty<ParsedPackageLeaf>(), Recovered: (ParsedStudyTaggingFile?)null)))
+            .Concat(xml.StudyTaggingFiles.RegionalMisclassificationCandidates.Select(document => (document.LogicalPath, document.ReadComplete,
+                document.Elements, Leaves: Enumerable.Empty<ParsedPackageLeaf>(), Recovered: (ParsedStudyTaggingFile?)document))).ToArray();
         var paths = new HashSet<string>(StringComparer.Ordinal);
         var duplicatePaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var document in documents)
@@ -59,8 +62,8 @@ internal static class FdaAttributeWhitespaceRule
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (work-- <= 0) { incomplete = true; break; }
-            if (!document.ReadComplete || duplicatePaths.Contains(document.LogicalPath) ||
-                !document.LogicalPath.StartsWith(target.Manifest.SequenceNumber + "/", StringComparison.Ordinal))
+            if (!document.ReadComplete || !document.LogicalPath.StartsWith(target.Manifest.SequenceNumber + "/", StringComparison.Ordinal) ||
+                (document.Recovered is null ? duplicatePaths.Contains(document.LogicalPath) : !QualifiedRecovery(document.Recovered)))
             { incomplete = true; continue; }
             var nodes = new HashSet<string>(StringComparer.Ordinal);
             var unique = true;
@@ -101,6 +104,61 @@ internal static class FdaAttributeWhitespaceRule
             }
         }
         yield return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : CheckStatus.Pass,
-            "Checked explicit target backbone and discovered STF attributes before DTD type normalization. Default attributes are excluded; other XML scopes remain unqualified.", findings);
+            "Checked explicit target backbone and discovered STF attributes, including separately qualified regional-misclassification observations, before DTD type normalization. Default attributes are excluded; other XML scopes remain unqualified.", findings);
+
+        bool QualifiedRecovery(ParsedStudyTaggingFile document)
+        {
+            if (!context.Assets.Assets.TryGetValue("stf-dtd", out var asset) ||
+                asset.Sha256 != "e6d47695501e263534a89a2b7bf7018c92e12a11c3dd82fc1d0c462bfa52c81f" ||
+                asset.LogicalPath != "util/dtd/ich-stf-v2-2.dtd") return false;
+            var candidateCount = 0;
+            foreach (var candidate in xml.StudyTaggingFiles.RegionalMisclassificationCandidates)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) return false;
+                if (candidate.LogicalPath == document.LogicalPath) candidateCount++;
+            }
+            if (candidateCount != 1) return false;
+            foreach (var ordinary in xml.StudyTaggingFiles.Documents)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) return false;
+                if (ordinary.LogicalPath == document.LogicalPath) return false;
+            }
+            ParsedBackbone? regional = null;
+            foreach (var backbone in xml.Backbones)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) return false;
+                if (backbone.LogicalPath != document.LogicalPath) continue;
+                if (regional is not null) return false;
+                regional = backbone;
+            }
+            if (regional is null || regional.Kind != BackboneKind.UsRegional || regional.ProfileSnapshotId != lifecycle.ProfileSnapshotId ||
+                regional.ReadComplete || regional.DtdStatus == CheckStatus.Pass || regional.Elements.Count != 0) return false;
+            PackageInputFile? captured = null;
+            foreach (var file in target.Manifest.Files)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) return false;
+                if (file.LogicalPath != document.LogicalPath) continue;
+                if (captured is not null) return false;
+                captured = file;
+            }
+            if (captured is null || captured.Sha256 != document.CapturedSha256) return false;
+            var pinned = false;
+            foreach (var resolved in document.ResolvedAssets)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) return false;
+                if (resolved == "stf-dtd") pinned = true;
+            }
+            ParsedXmlElement? root = null;
+            foreach (var element in document.Elements)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) return false;
+                if (element.ParentPath is not null) continue;
+                if (root is not null) return false;
+                root = element;
+            }
+            return pinned && root is { Name: "ectd:study", LocalName: "study", NamespaceUri: "http://www.ich.org/ectd" } &&
+                root.Location.LogicalPath == document.LogicalPath && root.Location.NodePath == root.NodePath &&
+                root.Location.SequenceNumber == target.Manifest.SequenceNumber;
+        }
     }
 }

@@ -8,6 +8,60 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaStfAttributeWhitespaceTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnreadRecoveredStudyDoesNotEraseIndependentBackboneWhitespace(bool backboneFailure)
+    {
+        var result = await Inspect(" spaced ", "truncated-stf", backboneFailure: backboneFailure, misclassified: true);
+        var xml = TargetXml(result);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        Assert.False(Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates).ReadComplete);
+        Assert.Equal(backboneFailure ? CheckStatus.Fail : CheckStatus.NotEvaluated, Check(result).Status);
+        Assert.Equal(backboneFailure ? 1 : 0, Check(result).Findings.Count);
+        if (backboneFailure) Assert.Equal("0001/index.xml", Assert.Single(Check(result).Findings).Location.LogicalPath);
+    }
+
+    [Fact]
+    public async Task RecoveredDefaultsStayExcludedAndRegionalFailureRemains()
+    {
+        var result = await Inspect("study-type", misclassified: true);
+        var xml = TargetXml(result);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        var attribute = Assert.Single(recovered.Elements, e => e.ParentPath is null).Attributes["dtd-version"];
+        Assert.True(attribute.IsDefault); Assert.Null(attribute.ExplicitValue);
+        Assert.Equal(CheckStatus.NotEvaluated, Check(result).Status); Assert.Empty(Check(result).Findings);
+        Assert.Contains(xml.Checks, c => c.Status == CheckStatus.Fail);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            c => c.RuleId == "FDA47-1344").CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(" leading", " leading", CheckStatus.Fail)]
+    [InlineData("trailing ", "trailing ", CheckStatus.Fail)]
+    [InlineData("&#32;value&#32;", " value ", CheckStatus.Fail)]
+    [InlineData("study-type", "study-type", CheckStatus.NotEvaluated)]
+    public async Task RecoveredStudyRetainsExplicitAttributeWhitespace(string written, string decoded, CheckStatus expected)
+    {
+        var result = await Inspect(written, misclassified: true);
+        var xml = TargetXml(result);
+        Assert.Equal(CheckStatus.Pass, Assert.Single(xml.Backbones, b => b.LogicalPath == "0001/index.xml").DtdStatus);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        Assert.True(recovered.ReadComplete);
+        Assert.Contains("stf-dtd", recovered.ResolvedAssets);
+        Assert.Equal("study", Assert.Single(recovered.Elements, e => e.ParentPath is null).LocalName);
+        Assert.Equal(decoded, Assert.Single(recovered.Elements, e => e.LocalName == "category").Attributes["name"].ExplicitValue);
+        Assert.Equal(expected, Check(result).Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, Check(result).Findings.Count);
+        if (expected == CheckStatus.Fail)
+        {
+            var finding = Assert.Single(Check(result).Findings);
+            Assert.Equal(recovered.LogicalPath, finding.Location.LogicalPath);
+            Assert.Equal("@name", finding.Location.FieldPath); Assert.Equal(decoded, finding.Actual);
+        }
+    }
+
+    [Theory]
     [InlineData(" leading", " leading", CheckStatus.Fail)]
     [InlineData("trailing ", "trailing ", CheckStatus.Fail)]
     [InlineData(" ", " ", CheckStatus.Fail)]
@@ -104,16 +158,24 @@ public sealed class FdaStfAttributeWhitespaceTests
         </ectd:study>
         """.Replace("VALUE", value, StringComparison.Ordinal);
 
-    private static Task<PackageDeliveryInspection> Inspect(string value, string variant = "valid", string? date = "2026-11-20", bool backboneFailure = false)
+    private static Task<PackageDeliveryInspection> Inspect(string value, string variant = "valid", string? date = "2026-11-20", bool backboneFailure = false,
+        bool misclassified = false)
     {
         var xml = Xml(value);
         if (variant == "truncated-stf") xml = xml[..^12];
         if (variant == "missing-explicit-namespace") xml = xml.Replace(" xmlns:ectd=\"http://www.ich.org/ectd\"", "", StringComparison.Ordinal);
-        return FdaExtraneousLeafPathRulesTests.Inspect("new", "m1/us/us-regional.xml", null, variant, date,
+        return FdaExtraneousLeafPathRulesTests.Inspect("new", misclassified ? "m4/study/stf-a.xml" : "m1/us/us-regional.xml", null, variant, date,
             capturedName: variant == "missing-stf" ? null : "m4/study/stf-a.xml", capturedBytes: Encoding.UTF8.GetBytes(xml),
             editIndex: index =>
             {
                 if (backboneFailure) index.Root!.SetAttributeValue(XNamespace.Xml + "lang", " en ");
+                if (misclassified)
+                {
+                    var owner = index.Descendants("leaf").Single();
+                    owner.SetAttributeValue("checksum", new string('0', 32));
+                    owner.SetAttributeValue("checksum-type", "md5");
+                    return;
+                }
                 index.Root!.Add(new XElement("m4-nonclinical-study-reports", new XElement("m4-3-literature-references",
                     new XElement("leaf", new XAttribute("ID", "stf"), new XAttribute("operation", "new"),
                         new XAttribute(XName.Get("href", "http://www.w3c.org/1999/xlink"), "m4/study/stf-a.xml"), new XElement("title", "Study")))));
