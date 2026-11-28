@@ -250,6 +250,76 @@ public sealed class FdaPdfMultipleHyperlinkActionsRuleTests
     }
 
     private static Task<PackagePdfInspection> Run(FixtureData fixture) => new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ConflictingActionIdentityCannotAuthorizeFinding(bool pageConflict, bool independent)
+    {
+        var fixture = await Fixture(Build("dictionary"));
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var original = new PdfHyperlinkActionCount("page[1]/annotation[1]/A", 1, 2);
+        var other = pageConflict ? original with { PageNumber = 2 } : original with { Count = 1 };
+        var actions = new List<PdfHyperlinkActionCount> { original, other };
+        if (independent) actions.Add(new("page[1]/annotation[2]/A", 1, 3));
+        var basics = new PdfInspectionResult("1.4", false, false, true, true, [], false, [], PageCount: 1);
+        var facts = new PackagePdfFacts(basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            qualifiedPageCount: 1, multipleHyperlinkActions: actions);
+        var run = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 10);
+        var check = run.Finish(false)!;
+        Assert.Equal(independent ? CheckStatus.Fail : CheckStatus.NotEvaluated, check.Status);
+        Assert.Equal(independent ? 1 : 0, check.Findings.Count);
+        if (independent) Assert.Equal("page[1]/annotation[2]/A", Assert.Single(check.Findings).Location.FieldPath);
+        actions.Reverse();
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var reversed = new PackagePdfFacts(basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+                qualifiedPageCount: 1, multipleHyperlinkActions: actions);
+            var bounded = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            bounded.Observe(new(file.LogicalPath, reversed, file.Sha256), remaining);
+            Assert.Equal(independent ? remaining : 0, bounded.FindingCount);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData("", 1)]
+    [InlineData(" ", 1)]
+    [InlineData("page[1]/annotation[1]/A", 0)]
+    [InlineData("page[1]/annotation[2]/A", 2)]
+    public async Task DuplicateOrUnlocatedActionCountsDoNotAuthorizeExtraFindings(string? otherPath, int expected)
+    {
+        var fixture = await Fixture(Build("dictionary"));
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var basics = new PdfInspectionResult("1.4", false, false, true, true, [], false, [], PageCount: 1);
+        var facts = new PackagePdfFacts(basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            qualifiedPageCount: 1, multipleHyperlinkActions: [new(otherPath!, 1, 2), new("page[1]/annotation[1]/A", 1, 2)]);
+        var run = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 10);
+        Assert.Equal(expected, run.FindingCount);
+        Assert.Equal(expected > 0 ? CheckStatus.Fail : CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IncompleteActionIdentityScanCannotPublish(bool conflictLast)
+    {
+        var baseline = await Fixture(Build("dictionary"));
+        var fixture = await Fixture(Build("dictionary"), limits: new PackageReadLimits { MaxPdfObjects = baseline.Input.Packages.Target.Manifest.Files.Count + 3 });
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var basics = new PdfInspectionResult("1.4", false, false, true, true, [], false, [], PageCount: 1);
+        var facts = new PackagePdfFacts(basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            qualifiedPageCount: 1, multipleHyperlinkActions: [new("page[1]/annotation[1]/A", 1, 2), new("page[1]/annotation[2]/A", 1, 3),
+                new(conflictLast ? "page[1]/annotation[1]/A" : "page[1]/annotation[3]/A", 2, 1)]);
+        var run = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 10);
+        Assert.Equal(CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+        Assert.Equal(0, run.FindingCount);
+    }
     private sealed record FixtureData(PackageDeliveryInput Input, PackageFileInspection Files, PackageStandardsContext Context);
     private static async Task<FixtureData> Fixture(byte[]? pdf, string? date = "2026-11-26", PackageReadLimits? limits = null, bool missingSource = false)
     {
