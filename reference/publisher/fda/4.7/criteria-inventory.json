@@ -1413,7 +1413,7 @@
         "status": "Partial",
         "internalRuleIds": ["FDA47-1782"],
         "evidence": ["src/RATools.Application/PackageValidation/FdaStfSupportedLeafVersionRule.cs", "tests/RATools.Tests/PackageValidation/FdaStfSupportedLeafVersionRuleTests.cs", "tests/RATools.Tests/PackageValidation/FdaChecksumAttributeInterruptionTests.cs"],
-        "note": "Enforces exact STF Version 2.2 on references to established actual STF 2.2 files, including historical content and observed root defaults. Missing values belong to 1748; other actual versions and date-specific support policies lack a complete archived official basis. Component passes remain report-unevaluated. Final selected Windows regression 308/308 and bounded read-only review passed; not complete authority coverage."
+        "note": "Enforces exact STF Version 2.2 on references to established actual STF 2.2 files, including historical content, observed root defaults and separately qualified current regional-misclassification targets. Recovery requires unique capture/XML/regional/root/owner identities; ordinary-recovered conflicts remain unknown and recovery cannot authorize whole-scope Pass. Missing values belong to 1748; other actual versions and date-specific support policies lack a complete archived official basis. Final seven-class Windows regression 388/388 and bounded main-agent read-only review passed without subagents; coverage remains Partial."
       }
     },
     {

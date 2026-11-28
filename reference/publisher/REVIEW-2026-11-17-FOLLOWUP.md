@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1782第二轮：恢复STF的已知2.2标记（仍Partial，主代理限定只读自审及终态核对通过）。** 1734已提交`9080b94`。1735/1736正式模型与业务适用性仍缺，1737既有原始ID/operation/href门槛已具备、不强改。1782仅在规则内部接入恢复目标，验证生命周期/目标XML摘要、唯一捕获SHA、唯一失败未完整无根区域观察、固定DTD和实际2.2根/定位、当前ICH M1 owner及父链；普通/恢复同路径冲突隔离。未改变共享STF集合，未伪造完整绑定；缺失version归1748、根默认值及无原文version原判据保持。
+
+red四项2过2败：完整/尾部损坏的已确认2.2恢复STF错误标记漏报NE，正确与缺失标记两个NE对照通过。candidate实际四类306/306；原筛选误写三处Inspection类名，没有冒称执行；更正Inspector类名后复用同一已绑定构建，final七类 **388/388、0失败/跳过**（1782为101含新增48、1901为134、STF读取55、中断16、XML42、文件28、交付12）。覆盖恢复身份拒绝矩阵、重复/跨集合冲突、独立普通STF错误保留、精确工作边界、零/一条finding额度及取消快照。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，最终Evidence=`.artifacts/local-check/fda1782-recovered-marker-final-20261128`、BuildFrom=`.artifacts/local-check/fda1782-recovered-marker-candidate-20261128/build`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。候选三Build及build/test退出0，最终test退出0；候选构建及两次测试树stopped=true、forcedTreeStop=true，26/26、5/5、5/5受保护，不称全部自然退出。8交付/直接依赖输入SHA绑定；manifest SHA`9a428bf0b5314766176be1429a831a21d664ece105dfc394a77acbf9a439728e`、最终TRX SHA`c11057dca69352e03d09414a8701efcd4fc1efecdc57e9ce3ef601b740ee534b`；目录167条canonical SHA`9a42191a020736392c440c9da58bc4ca0e21c402ea266919a3116ab11bd45a0e`独立合同通过。三轮证据及校验副本位于`.artifacts/local-check/fda1782-recovered-marker-*-20261128`和`backups/fda1782-recovered-marker-20261128/evidence/`；最终复用构建回执位于candidate子目录。红测/候选bin/obj仅回收。file-v126、PDF-validator-v50、PdfPig适配器v43，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。其他版本支持政策依赖保留；1786与1789既有依赖不强行改判，下一1799恢复目标身份红测。
+
 **FDA1734第四轮：申请资格的原始属性门槛（仍Partial，主代理限定只读自审及终态核对通过）。** 1500已提交`c0a51c7`。1544/1551/1553/1636/1697外部事实依赖保留。固定US DTD中application-containing-files与application-type均为必需属性、无默认值；本项要求每个载文件声明及主申请类型展开名称唯一、非默认、原始/解析值一致，枚举计入原工作预算。非主成员类型不替代主申请，TS供应、中心日期及历史范围政策不变。
 
 red七项1过6败，研究数据前提完整后缺原文/规范化/重复属性误授权缺TS Fail；candidate七类 **223/223、0失败/跳过**（区域绑定43含新增29、原1734为56、研究数据18、中断16、区域50、文件28、交付12）。覆盖两个属性的默认/原文/重复/命名空间与Name、非主成员false声明、非主成员类型不污染主申请、零/一条finding额度和取消初始快照。主代理限定只读自审通过，无子代理，candidate即最终证据。

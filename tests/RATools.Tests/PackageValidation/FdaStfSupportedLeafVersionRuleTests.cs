@@ -13,6 +13,195 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaStfSupportedLeafVersionRuleTests
 {
     [Theory]
+    [InlineData("wrong", "recovered", CheckStatus.Fail)]
+    [InlineData("wrong", "recovered-tail", CheckStatus.Fail)]
+    [InlineData("STF Version 2.2", "recovered", CheckStatus.NotEvaluated)]
+    [InlineData(null, "recovered", CheckStatus.NotEvaluated)]
+    public async Task RecoveredActual22RequiresTheKnownOwnerMarker(string? version, string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(version, scenario);
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        Assert.Equal(scenario != "recovered-tail", recovered.ReadComplete);
+        Assert.Contains("stf-dtd", recovered.ResolvedAssets);
+        Assert.Equal("2.2", Assert.Single(recovered.Elements, e => e.ParentPath is null).Attribute("dtd-version"));
+        var index = Assert.Single(xml.Backbones, b => b.Kind == BackboneKind.Ich);
+        Assert.True(Assert.Single(index.Leaves, l => l.Id == "owner").IsRegionalReference);
+        var check = Inspect(fixture);
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+        if (expected == CheckStatus.Fail) AssertFailure(Assert.Single(check.Findings));
+    }
+
+    [Theory]
+    [InlineData("capture")]
+    [InlineData("history-path")]
+    [InlineData("no-root")]
+    [InlineData("root-name")]
+    [InlineData("root-sequence")]
+    [InlineData("root-path")]
+    [InlineData("root-node")]
+    [InlineData("root-version")]
+    [InlineData("duplicate-version")]
+    [InlineData("duplicate-element")]
+    [InlineData("no-dtd")]
+    [InlineData("duplicate-candidate")]
+    [InlineData("cross-collection")]
+    [InlineData("no-regional")]
+    [InlineData("duplicate-regional")]
+    [InlineData("regional-complete")]
+    [InlineData("regional-pass")]
+    [InlineData("regional-elements")]
+    [InlineData("regional-profile")]
+    [InlineData("regional-kind")]
+    [InlineData("owner-regional")]
+    [InlineData("owner-href")]
+    [InlineData("owner-operation")]
+    [InlineData("owner-address")]
+    [InlineData("owner-parent")]
+    [InlineData("owner-duplicate")]
+    [InlineData("owner-location")]
+    [InlineData("owner-duplicate-id")]
+    [InlineData("owner-duplicate-version")]
+    [InlineData("xml-rules")]
+    [InlineData("xml-assets")]
+    [InlineData("xml-limits")]
+    [InlineData("xml-duplicate")]
+    [InlineData("lifecycle-rules")]
+    [InlineData("lifecycle-assets")]
+    public async Task RecoveryRequiresUniqueCaptureAndOwnerIdentity(string scenario)
+    {
+        var fixture = AlterRecovery(await Fixture("wrong", "recovered"), scenario);
+        var check = Inspect(fixture);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("capture", 0)]
+    [InlineData("capture", 1)]
+    [InlineData("cross-collection", 1)]
+    [InlineData("duplicate-candidate", 1)]
+    public async Task UnqualifiedRecoveryDoesNotHideIndependentOrdinaryFailure(string scenario, int budget)
+    {
+        var fixture = AlterRecovery(await Fixture("wrong", "recovered-independent"), scenario);
+        var check = FdaStfSupportedLeafVersionRule.Inspect(fixture.Packages, fixture.Lifecycle, fixture.Context, budget, default)!;
+        Assert.Equal(budget == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        if (budget == 0) Assert.Empty(check.Findings);
+        else Assert.Equal("owner-second", Assert.Single(check.Findings).Location.LeafId);
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task RecoveryHonorsFindingBudget(int budget, CheckStatus expected)
+    {
+        var fixture = await Fixture("wrong", "recovered");
+        var check = FdaStfSupportedLeafVersionRule.Inspect(fixture.Packages, fixture.Lifecycle, fixture.Context, budget, default)!;
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(budget, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecoveryCancellationRetainsPendingOrKnownFailure(bool afterFailure)
+    {
+        var fixture = await Fixture("wrong", "recovered");
+        using var cancellation = new CancellationTokenSource();
+        RuleCheckResult? retained = null;
+        Assert.ThrowsAny<OperationCanceledException>(() => FdaStfSupportedLeafVersionRule.Inspect(fixture.Packages, fixture.Lifecycle,
+            fixture.Context, 20, cancellation.Token, result => { retained = result; if (!afterFailure || result.Status == CheckStatus.Fail) cancellation.Cancel(); }));
+        Assert.Equal(afterFailure ? CheckStatus.Fail : CheckStatus.NotEvaluated, retained!.Status);
+    }
+
+    [Fact]
+    public async Task RecoveryStopsAtTheExactWorkBoundaryWithoutReopeningCapture()
+    {
+        var fixture = await Fixture("wrong", "recovered");
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var capture = (Capture)fixture.Packages.Target;
+        RuleCheckResult WithBudget(int work)
+        {
+            capture.Limits = new() { MaxXmlNodes = work };
+            var changed = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, capture.Limits.Digest(),
+                xml.Backbones, xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles);
+            var lifecycle = new PackageLifecycleInspection(fixture.Packages, fixture.Lifecycle.ProfileSnapshotId, [changed],
+                fixture.Lifecycle.Events, fixture.Lifecycle.States, fixture.Lifecycle.Checks, fixture.Context.Catalog.Digest, fixture.Context.Assets.Digest);
+            return FdaStfSupportedLeafVersionRule.Inspect(fixture.Packages, lifecycle, fixture.Context, 1, default)!;
+        }
+        var lower = 1;
+        var upper = 16384;
+        Assert.Equal(CheckStatus.NotEvaluated, WithBudget(lower).Status);
+        Assert.Equal(CheckStatus.Fail, WithBudget(upper).Status);
+        while (upper - lower > 1)
+        {
+            var middle = (upper + lower) / 2;
+            if (WithBudget(middle).Status == CheckStatus.Fail) upper = middle;
+            else lower = middle;
+        }
+        Assert.Empty(WithBudget(lower).Findings);
+        AssertFailure(Assert.Single(WithBudget(upper).Findings));
+    }
+
+    private static FixtureData AlterRecovery(FixtureData fixture, string scenario)
+    {
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        var roots = recovered.Elements.Select(element => new ParsedXmlElement(element.NodePath, element.ParentPath,
+            scenario == "root-name" && element.ParentPath is null ? "foreign:study" : element.Name, element.LocalName, element.NamespaceUri,
+            element.Attributes.Values.Select(attribute => scenario == "root-version" && attribute.Name == "dtd-version" ? attribute with { Value = "2.3" } : attribute)
+                .Concat(scenario == "duplicate-version" && element.ParentPath is null ?
+                    [element.Attributes["dtd-version"] with { Name = "duplicate-version" }] : []),
+            element.Children, element.Text, element.Location with
+            {
+                SequenceNumber = scenario == "root-sequence" ? "0000" : element.Location.SequenceNumber,
+                LogicalPath = scenario == "root-path" ? "0001/foreign.xml" : element.Location.LogicalPath,
+                NodePath = scenario == "root-node" ? "/foreign" : element.Location.NodePath
+            })).ToArray();
+        var alteredStf = new ParsedStudyTaggingFile(scenario == "history-path" ? "0000/m4/study/stf.xml" : recovered.LogicalPath,
+            scenario == "capture" ? new string('f', 64) : recovered.CapturedSha256, recovered.ReadComplete, recovered.DtdStatus,
+            recovered.SystemIdentifier, scenario == "no-root" ? [] : scenario == "duplicate-element" ? roots.Concat(roots) : roots,
+            recovered.ProcessingInstructions, scenario == "no-dtd" ? [] : recovered.ResolvedAssets);
+        var regional = Assert.Single(xml.Backbones, b => b.LogicalPath == recovered.LogicalPath);
+        var alteredRegional = new ParsedBackbone(regional.LogicalPath, scenario == "regional-profile" ? "foreign" : regional.ProfileSnapshotId,
+            scenario == "regional-kind" ? BackboneKind.Ich : regional.Kind, scenario == "regional-complete", scenario == "regional-pass" ? CheckStatus.Pass : regional.DtdStatus,
+            regional.DocumentTypeName, regional.SystemIdentifier, regional.PublicIdentifier, scenario == "regional-elements" ? roots : regional.Elements,
+            regional.Nodes, regional.Leaves, regional.IdIndex.Values.SelectMany(ids => ids), regional.ResolvedAssets);
+        var index = Assert.Single(xml.Backbones, b => b.Kind == BackboneKind.Ich);
+        var owner = Assert.Single(index.Leaves, leaf => leaf.Id == "owner");
+        var leaves = index.Leaves.Select(leaf => leaf.Id != "owner" ? leaf : leaf with
+        {
+            IsRegionalReference = scenario != "owner-regional",
+            Href = scenario == "owner-href" ? "wrong.xml" : leaf.Href,
+            Operation = scenario == "owner-operation" ? "delete" : leaf.Operation,
+            Address = scenario == "owner-address" ? null : leaf.Address,
+            ParentNodePath = scenario == "owner-parent" ? "/foreign" : leaf.ParentNodePath
+        }).Concat(scenario == "owner-duplicate" ? [owner] : []);
+        var indexElements = index.Elements.Select(element => new ParsedXmlElement(element.NodePath, element.ParentPath, element.Name,
+            element.LocalName, element.NamespaceUri, element.Attributes.Values.Concat(scenario == "owner-duplicate-id" && element.Attribute("ID") == "owner" ?
+                [element.Attributes["ID"] with { Name = "duplicate-ID" }] : scenario == "owner-duplicate-version" && element.Attribute("ID") == "owner" ?
+                [element.Attributes["version"] with { Name = "duplicate-version" }] : []), element.Children, element.Text,
+            scenario == "owner-location" && element.Attribute("ID") == "owner" ? element.Location with { LogicalPath = "0001/wrong.xml" } : element.Location));
+        var alteredIndex = new ParsedBackbone(index.LogicalPath, index.ProfileSnapshotId, index.Kind, index.ReadComplete, index.DtdStatus,
+            index.DocumentTypeName, index.SystemIdentifier, index.PublicIdentifier, indexElements, index.Nodes, leaves,
+            index.IdIndex.Values.SelectMany(ids => ids), index.ResolvedAssets);
+        var backbones = xml.Backbones.Where(b => b != regional && b != index).Append(alteredIndex)
+            .Concat(scenario == "no-regional" ? [] : scenario == "duplicate-regional" ? [regional, alteredRegional] : [alteredRegional]);
+        var changed = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, scenario == "xml-assets" ? new string('f', 64) : xml.AssetManifestDigest,
+            scenario == "xml-limits" ? new string('f', 64) : xml.LimitsDigest, backbones, xml.Checks,
+            scenario == "xml-rules" ? new string('f', 64) : xml.RulesDigest,
+            new(xml.StudyTaggingFiles.InventoryComplete, xml.StudyTaggingFiles.Documents.Concat(scenario == "cross-collection" ? [recovered] : []),
+                xml.StudyTaggingFiles.Findings, scenario == "duplicate-candidate" ? [recovered, alteredStf] : [alteredStf]));
+        var lifecycle = new PackageLifecycleInspection(fixture.Packages, fixture.Lifecycle.ProfileSnapshotId,
+            scenario == "xml-duplicate" ? [xml, changed] : [changed], fixture.Lifecycle.Events, fixture.Lifecycle.States, fixture.Lifecycle.Checks,
+            scenario == "lifecycle-rules" ? new string('f', 64) : fixture.Lifecycle.RulesDigest,
+            scenario == "lifecycle-assets" ? new string('f', 64) : fixture.Lifecycle.AssetManifestDigest);
+        return fixture with { Lifecycle = lifecycle };
+    }
+
+    [Theory]
     [InlineData("STF Version 2.2", CheckStatus.Pass)]
     [InlineData("STF version 2.2", CheckStatus.Fail)]
     [InlineData("stf version 2.2", CheckStatus.Fail)]
@@ -248,6 +437,18 @@ public sealed class FdaStfSupportedLeafVersionRuleTests
                 new XAttribute(XNamespace.Xmlns + "xlink", "http://www.w3c.org/1999/xlink"), new XAttribute("dtd-version", "3.2"),
                 new XElement("m1-administrative-information-and-prescribing-information", Leaf("regional", "m1/us/us-regional.xml")),
                 new XElement("m4-nonclinical-study-reports", section));
+            if (scenario is "recovered" or "recovered-tail" or "recovered-independent")
+            {
+                var owner = section.Elements("leaf").Single(e => (string?)e.Attribute("ID") == "owner");
+                owner.Remove();
+                root.Element("m1-administrative-information-and-prescribing-information")!.Add(owner);
+            }
+            if (scenario == "recovered-independent")
+            {
+                var second = Leaf("owner-second", "m4/study/ordinary.xml");
+                second.SetAttributeValue("version", "wrong");
+                section.Add(second);
+            }
             var index = new XDocument(new XDocumentType("ectd:ectd", null, "util/dtd/ich-ectd-3-2.dtd", null), root).ToString();
             if (scenario == "index-tail") index = index[..^8];
             if (scenario == "char-reference") index = index.Replace("version=\"STF Version 2.2\"", "version=\"STF Version 2.&#50;\"", StringComparison.Ordinal);
@@ -256,9 +457,10 @@ public sealed class FdaStfSupportedLeafVersionRuleTests
             var stf = declaration + "<ectd:study xmlns:ectd='http://www.ich.org/ectd' xmlns:xlink='http://www.w3.org/1999/xlink'" +
                 (scenario == "default-root" ? "" : scenario == "other-root-version" ? " dtd-version='2.3'" : " dtd-version='2.2'") + ">" +
                 "<study-identifier><title>A</title><study-id>A</study-id></study-identifier><study-document/></ectd:study>";
-            if (scenario == "stf-tail") stf = stf[..^8];
+            if (scenario is "stf-tail" or "recovered-tail") stf = stf[..^8];
             if (scenario == "partial-root") stf = declaration + "<ectd:study dtd-version='";
             if (scenario is not ("historical-only" or "history-stf" or "history-fragment" or "missing-stf")) _files[sequence + "/m4/study/stf.xml"] = Encoding.UTF8.GetBytes(stf);
+            if (scenario == "recovered-independent") _files[sequence + "/m4/study/ordinary.xml"] = Encoding.UTF8.GetBytes(stf);
             _files[sequence + "/m4/study/report.pdf"] = "%PDF-1.4 fixture"u8.ToArray();
             Manifest = new(app, sequence, _files.Select(file => new PackageInputFile(file.Key, file.Value.Length,
                 Convert.ToHexString(SHA256.HashData(file.Value)).ToLowerInvariant(), Convert.ToHexString(MD5.HashData(file.Value)).ToLowerInvariant())), [], [], []);
@@ -276,7 +478,7 @@ public sealed class FdaStfSupportedLeafVersionRuleTests
         public PackageInputManifest Manifest { get; }
         public string? ArchiveSha256 => null;
         public string InputDigest => Manifest.Digest;
-        public PackageReadLimits Limits { get; } = new();
+        public PackageReadLimits Limits { get; set; } = new();
         public Stream OpenRead(string path) => Armed ? throw new InvalidOperationException("Use frozen XML only.") : new MemoryStream(_files[path], false);
         public Task VerifyUnchangedAsync(CancellationToken cancellationToken = default) => Armed ? throw new InvalidOperationException("Use frozen identity only.") : Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

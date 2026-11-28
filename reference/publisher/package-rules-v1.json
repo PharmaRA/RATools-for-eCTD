@@ -3499,7 +3499,7 @@
       "requiredForReadiness": true,
       "allowsManualClosure": false,
       "implementationStatus": "Partial",
-      "implementationNote": "Enforces the exact decoded marker STF Version 2.2 for references to actual, pinned STF 2.2 files. Other nonblank values fail this known branch; missing declarations belong to 1748. Default root versions remain usable evidence without closing 1752. Other actual STF versions and date-specific support or retirement policy lack a complete archived official support list, so local passes do not establish full coverage.",
+      "implementationNote": "Enforces the exact decoded marker STF Version 2.2 for references to actual, pinned STF 2.2 files, including separately qualified current regional-misclassification observations bound to capture, unique failed regional read, actual root and current ICH owner. Conflicting ordinary/recovered identities remain unknown; recovery never authorizes whole-scope Pass. Other nonblank values fail this known branch; missing declarations belong to 1748. Default root versions remain usable evidence without closing 1752. Other actual STF versions and date-specific support or retirement policy lack a complete archived official support list, so local passes do not establish full coverage.",
       "positiveFixtures": ["tests/RATools.Tests/PackageValidation/FdaStfSupportedLeafVersionRuleTests.cs"],
       "negativeFixtures": ["tests/RATools.Tests/PackageValidation/FdaStfSupportedLeafVersionRuleTests.cs", "tests/RATools.Tests/PackageValidation/FdaChecksumAttributeInterruptionTests.cs"],
       "componentEvidence": ["src/RATools.Application/PackageValidation/FdaStfSupportedLeafVersionRule.cs", "src/RATools.Application/PackageValidation/PackageStfBindingReader.cs"],
