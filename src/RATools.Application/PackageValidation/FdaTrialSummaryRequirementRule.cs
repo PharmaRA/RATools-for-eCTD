@@ -180,15 +180,29 @@ internal static class FdaTrialSummaryRequirementRule
             foreach (var app in applications)
             {
                 Tick();
-                var attribute = app.Attributes.GetValueOrDefault("application-containing-files");
-                if (attribute is not { NamespaceUri.Length: 0, Value: "true" or "false" }) return null;
-                if (attribute.Value == "true") { if (attribute.IsDefault) return null; owners.Add(app); }
+                var attribute = ExplicitAttribute(app, "application-containing-files");
+                if (attribute is not { Value: "true" or "false" }) return null;
+                if (attribute.Value == "true") owners.Add(app);
             }
             if (owners.Count != 1) return null;
             var numbers = Child(owners[0], "application-information").SelectMany(info => Child(info, "application-number")).ToArray();
             if (numbers.Length != 1 || numbers[0].Children.Count != 0) return null;
-            var type = numbers[0].Attributes.GetValueOrDefault("application-type");
-            return type is { IsDefault: false, NamespaceUri.Length: 0 } && context.FdaM1Policy.InputValues("application-type").Contains(type.Value, StringComparer.Ordinal) ? type.Value : null;
+            var type = ExplicitAttribute(numbers[0], "application-type");
+            return type is not null && context.FdaM1Policy.InputValues("application-type").Contains(type.Value, StringComparer.Ordinal) ? type.Value : null;
+
+            ParsedXmlAttributeValue? ExplicitAttribute(ParsedXmlElement element, string name)
+            {
+                ParsedXmlAttributeValue? selected = null;
+                foreach (var attribute in element.Attributes.Values)
+                {
+                    Tick();
+                    if (attribute.LocalName != name || attribute.NamespaceUri.Length != 0) continue;
+                    if (selected is not null) return null;
+                    selected = attribute;
+                }
+                return selected is { IsDefault: false, ExplicitValue: not null } && selected.Name == name &&
+                    selected.ExplicitValue == selected.Value ? selected : null;
+            }
 
             IEnumerable<ParsedXmlElement> Child(ParsedXmlElement parent, string name)
             {

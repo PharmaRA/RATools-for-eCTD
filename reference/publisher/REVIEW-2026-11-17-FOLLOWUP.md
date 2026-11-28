@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1734第四轮：申请资格的原始属性门槛（仍Partial，主代理限定只读自审及终态核对通过）。** 1500已提交`c0a51c7`。1544/1551/1553/1636/1697外部事实依赖保留。固定US DTD中application-containing-files与application-type均为必需属性、无默认值；本项要求每个载文件声明及主申请类型展开名称唯一、非默认、原始/解析值一致，枚举计入原工作预算。非主成员类型不替代主申请，TS供应、中心日期及历史范围政策不变。
+
+red七项1过6败，研究数据前提完整后缺原文/规范化/重复属性误授权缺TS Fail；candidate七类 **223/223、0失败/跳过**（区域绑定43含新增29、原1734为56、研究数据18、中断16、区域50、文件28、交付12）。覆盖两个属性的默认/原文/重复/命名空间与Name、非主成员false声明、非主成员类型不污染主申请、零/一条finding额度和取消初始快照。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1734-region-binding-raw-application-candidate-20261128`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及顶层build/test退出0；两进程树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。7交付/直接依赖输入SHA绑定；manifest SHA`31b85b6819df877a9d6a01ea4f88793039874609779a9a5dc626c731d1db1025`、TRX SHA`5a604f8364bd72376830ce2af9dc58475aaaa340a62e763fd65ae517ab476f50`；目录167条canonical SHA`c2a37926d843b4031a518dab685d39c89692fb2095bc5ca6eaef4e527ffacc73`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1734-region-binding-raw-application-*-20261128`和`backups/fda1734-raw-application-20261128/evidence/`，bin/obj仅回收。file-v125、PDF-validator-v50、PdfPig适配器v43，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。1735/1736正式模型和业务适用性依赖保留；下一按序1737及后续可执行项。
+
 **FDA1500第四轮：keywords身份冲突隔离（仍Partial，主代理限定只读自审及终态核对通过）。** 1425已提交`bed4a0d`。keywords消费前增加有界展开名称唯一性扫描，重复/长短冲突不授权关键词finding，也不消耗独立标题所需字符/finding额度。512边界、ASCII/基本汉字范围、原始值与截断标题保留语义不变。
 
 red四项全败，重复keywords误Fail或多报一条finding；candidate七类 **293/293、0失败/跳过**（绑定58含新增10、真实文本54、XML42、生命周期49、区域50、文件28、交付12），覆盖同值/异值重复、反向属性顺序、基本汉字、独立标题、默认重复、同名异命名空间、错误Name、精确工作预算及零/一条finding额度。主代理限定只读自审通过，无子代理，candidate即最终证据。
