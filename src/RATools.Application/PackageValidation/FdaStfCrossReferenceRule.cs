@@ -40,6 +40,12 @@ internal static class FdaStfCrossReferenceRule
                     var key = (xml.InputDigest, document.LogicalPath);
                     observations[key] = observations.GetValueOrDefault(key) + 1;
                 }
+                foreach (var document in xml.StudyTaggingFiles.RegionalMisclassificationCandidates)
+                {
+                    Tick();
+                    var key = (xml.InputDigest, document.LogicalPath);
+                    observations[key] = observations.GetValueOrDefault(key) + 1;
+                }
             }
             var stfs = new Dictionary<string, List<BoundStudyTaggingFile>>(StringComparer.Ordinal);
             foreach (var document in bindings.Documents)
@@ -47,6 +53,34 @@ internal static class FdaStfCrossReferenceRule
                 Tick();
                 if (!stfs.TryGetValue(document.Document.LogicalPath, out var matches)) stfs.Add(document.Document.LogicalPath, matches = []);
                 matches.Add(document);
+            }
+            // A recovery observation qualifies only a content target here, never a source
+            // with fabricated owners/references or a completed ordinary STF inventory.
+            var recoveredTargets = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (xmlByDigest.TryGetValue(packages.Target.InputDigest, out var targetXml) && targetXml.Count == 1)
+            {
+                var xml = targetXml[0];
+                if (xml.StudyTaggingFiles.RegionalMisclassificationCandidates.Count > 0)
+                {
+                    incomplete = true;
+                    var files = new Dictionary<string, PackageInputFile>(StringComparer.Ordinal);
+                    foreach (var file in packages.Target.Manifest.Files)
+                    {
+                        Tick();
+                        if (!files.TryAdd(file.LogicalPath, file)) return Unknown("Captured file identities are ambiguous.");
+                    }
+                    foreach (var document in xml.StudyTaggingFiles.RegionalMisclassificationCandidates)
+                    {
+                        Tick();
+                        if (xml.ProfileSnapshotId != lifecycle.ProfileSnapshotId || xml.RulesDigest != context.Catalog.Digest ||
+                            xml.AssetManifestDigest != context.Assets.Digest || xml.LimitsDigest != packages.Target.Limits.Digest() ||
+                            observations.GetValueOrDefault((xml.InputDigest, document.LogicalPath)) != 1 ||
+                            !document.LogicalPath.StartsWith(packages.Target.Manifest.SequenceNumber + "/", StringComparison.Ordinal) ||
+                            !files.TryGetValue(document.LogicalPath, out var file) || file.Sha256 != document.CapturedSha256 ||
+                            !QualifiedRecovery(xml, document)) continue;
+                        recoveredTargets.TryAdd(document.LogicalPath, packages.Target.SourceId);
+                    }
+                }
             }
             foreach (var bound in bindings.Documents)
             {
@@ -80,14 +114,20 @@ internal static class FdaStfCrossReferenceRule
                     var files = 0;
                     foreach (var file in capture.Manifest.Files) { Tick(); if (file.LogicalPath == path) files++; }
                     if (files != 1) { incomplete = true; continue; }
-                    if (!stfs.TryGetValue(path, out var targets))
+                    string targetSource;
+                    if (stfs.TryGetValue(path, out var targets))
+                    {
+                        if (targets.Count != 1 || !ActualStf(targets[0])) { incomplete = true; continue; }
+                        targetSource = targets[0].SourceId;
+                    }
+                    else if (recoveredTargets.TryGetValue(path, out var recoveredSource)) targetSource = recoveredSource;
+                    else
                     {
                         // Absence from the STF list proves a negative role only for a file
                         // actually included in a complete, correctly bound XML discovery scope.
                         if (!ProvenNonStf(capture, path)) incomplete = true;
                         continue;
                     }
-                    if (targets.Count != 1 || !ActualStf(targets[0])) { incomplete = true; continue; }
                     if (path == bound.Document.LogicalPath)
                     { incomplete = true; continue; } // The archived "another STF" wording does not settle self-reference.
                     if (remaining <= 0) { incomplete = true; continue; }
@@ -95,10 +135,42 @@ internal static class FdaStfCrossReferenceRule
                     findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
                         "This STF doc-content resolves through a backbone leaf to another actual STF file.",
                         reference.Element.Location with { FieldPath = "doc-content/@xlink:href", Files =
-                            [new(bound.SourceId, bound.Document.LogicalPath), new(targets[0].SourceId, path)] },
+                            [new(bound.SourceId, bound.Document.LogicalPath), new(targetSource, path)] },
                         Expected: "A referenced content file that is not another STF", Actual: path));
                     retainProgress?.Invoke(new(RuleId, CheckStatus.Fail, "A reference to another STF is established; other references may remain unqualified.", findings.ToArray()));
                 }
+            }
+
+            bool QualifiedRecovery(PackageXmlInspection xml, ParsedStudyTaggingFile document)
+            {
+                if (!context.Assets.Assets.TryGetValue("stf-dtd", out var asset) ||
+                    asset.Sha256 != "e6d47695501e263534a89a2b7bf7018c92e12a11c3dd82fc1d0c462bfa52c81f" ||
+                    asset.LogicalPath != "util/dtd/ich-stf-v2-2.dtd") return false;
+                ParsedBackbone? regional = null;
+                foreach (var backbone in xml.Backbones)
+                {
+                    Tick();
+                    if (backbone.LogicalPath != document.LogicalPath) continue;
+                    if (regional is not null) return false;
+                    regional = backbone;
+                }
+                if (regional is null || regional.Kind != BackboneKind.UsRegional || regional.ProfileSnapshotId != lifecycle.ProfileSnapshotId ||
+                    regional.ReadComplete || regional.DtdStatus == CheckStatus.Pass || regional.Elements.Count != 0) return false;
+                var pinned = false;
+                foreach (var resolved in document.ResolvedAssets) { Tick(); if (resolved == "stf-dtd") pinned = true; }
+                ParsedXmlElement? root = null;
+                var paths = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var element in document.Elements)
+                {
+                    Tick();
+                    if (!paths.Add(element.NodePath)) return false;
+                    if (element.ParentPath is not null) continue;
+                    if (root is not null) return false;
+                    root = element;
+                }
+                return pinned && root is { Name: "ectd:study", LocalName: "study", NamespaceUri: "http://www.ich.org/ectd" } &&
+                    root.Location.SequenceNumber == packages.Target.Manifest.SequenceNumber && root.Location.LogicalPath == document.LogicalPath &&
+                    root.Location.NodePath == root.NodePath;
             }
 
             string? QualifiedContentHref(ParsedPackageLeaf leaf)
@@ -165,13 +237,14 @@ internal static class FdaStfCrossReferenceRule
                     xml.LimitsDigest != capture.Limits.Digest() || !xml.StudyTaggingFiles.InventoryComplete) return false;
                 foreach (var document in xml.Backbones) { Tick(); if (document.LogicalPath == path) return false; }
                 foreach (var document in xml.StudyTaggingFiles.Documents) { Tick(); if (document.LogicalPath == path) return false; }
+                foreach (var document in xml.StudyTaggingFiles.RegionalMisclassificationCandidates) { Tick(); if (document.LogicalPath == path) return false; }
                 return true;
             }
         }
         catch (CrossReferenceWorkLimitException) { incomplete = true; }
         cancellationToken.ThrowIfCancellationRequested();
         return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : applicable ? CheckStatus.Pass : CheckStatus.NotApplicable,
-            "Checked actual target STFs and qualified current-owner historical sources through exact leaf/content references. Retained root and reference facts can establish another STF despite later tail damage. Self-reference interpretation and content identities outside completed XML discovery remain unqualified; local passes do not establish full FDA 1799 coverage.", findings);
+            "Checked actual target STFs and qualified current-owner historical sources through exact leaf/content references, including separately qualified current regional-misclassification content targets. Recovery does not qualify source references or ordinary inventory. Retained root and reference facts can establish another STF despite later tail damage. Self-reference interpretation and content identities outside completed XML discovery remain unqualified; local passes do not establish full FDA 1799 coverage.", findings);
 
         void Tick() { cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) throw new CrossReferenceWorkLimitException(); }
     }
