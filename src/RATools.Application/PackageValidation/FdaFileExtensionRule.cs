@@ -104,13 +104,16 @@ internal static class FdaFileExtensionRule
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (work-- <= 0) { incomplete = true; break; }
-            if (leaf.IsRegionalReference || leaf.Operation == "delete") continue;
-            if (leaf.Operation is not ("new" or "replace" or "append") || string.IsNullOrWhiteSpace(leaf.Href) ||
+            if (leaf.IsRegionalReference) continue;
+            if (leaf.Operation is not ("new" or "replace" or "append" or "delete") ||
                 leaf.Location.LogicalPath != index.LogicalPath || leaf.Location.NodePath != leaf.NodePath || leaf.Location.LeafId != leaf.Id ||
                 !elements.TryGetValue(leaf.NodePath, out var element) || element.LocalName != "leaf" || element.NamespaceUri.Length != 0 ||
                 element.ParentPath != leaf.ParentNodePath ||
                 !Explicit(element, "ID", "", leaf.Id, ref work, cancellationToken) ||
-                !Explicit(element, "operation", "", leaf.Operation, ref work, cancellationToken) ||
+                !Explicit(element, "operation", "", leaf.Operation, ref work, cancellationToken))
+            { incomplete = true; continue; }
+            if (leaf.Operation == "delete") continue;
+            if (string.IsNullOrWhiteSpace(leaf.Href) ||
                 !Explicit(element, "href", "http://www.w3c.org/1999/xlink", leaf.Href, ref work, cancellationToken))
             { incomplete = true; continue; }
             var module = Module(element, root, elements, children, owners, index.LogicalPath, limits.MaxXmlDepth, ref work, cancellationToken);

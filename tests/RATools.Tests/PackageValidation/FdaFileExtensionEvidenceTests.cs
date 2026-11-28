@@ -78,8 +78,47 @@ public sealed class FdaFileExtensionEvidenceTests
             fixture.Context, 10, cancellation.Token).ToArray());
     }
 
+    [Theory]
+    [InlineData("delete-explicit", CheckStatus.Pass)]
+    [InlineData("delete-conflict", CheckStatus.NotEvaluated)]
+    [InlineData("delete-default", CheckStatus.NotEvaluated)]
+    [InlineData("delete-no-raw", CheckStatus.NotEvaluated)]
+    [InlineData("delete-normalized", CheckStatus.NotEvaluated)]
+    [InlineData("delete-duplicate", CheckStatus.NotEvaluated)]
+    [InlineData("delete-duplicate-conflict", CheckStatus.NotEvaluated)]
+    [InlineData("delete-missing-element", CheckStatus.NotEvaluated)]
+    [InlineData("delete-location", CheckStatus.NotEvaluated)]
+    [InlineData("delete-id-conflict", CheckStatus.NotEvaluated)]
+    [InlineData("delete-no-href", CheckStatus.Pass)]
+    public async Task DeleteExclusionRequiresExplicitConsistentOperation(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario);
+        var check = Assert.Single(FdaFileExtensionRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None));
+        Assert.Equal(expected, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("delete-conflict", false)]
+    [InlineData("delete-conflict", true)]
+    [InlineData("delete-duplicate", false)]
+    [InlineData("delete-duplicate", true)]
+    [InlineData("delete-no-raw", false)]
+    [InlineData("delete-no-raw", true)]
+    public async Task UnknownDeleteExclusionDoesNotHideIndependentFormatFailure(string scenario, bool independentFirst)
+    {
+        var fixture = await Fixture(scenario, independent: true, independentFirst: independentFirst);
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var check = Assert.Single(FdaFileExtensionRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, remaining, CancellationToken.None));
+            Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+            Assert.Equal(remaining, check.Findings.Count);
+            if (remaining == 1) Assert.Equal("independent", Assert.Single(check.Findings).Location.LeafId);
+        }
+    }
+
     private sealed record FixtureData(Input Input, PackageLifecycleInspection Lifecycle, PackageStandardsContext Context);
-    private static async Task<FixtureData> Fixture(string scenario)
+    private static async Task<FixtureData> Fixture(string scenario, bool independent = false, bool independentFirst = false)
     {
         var context = await Context.Value;
         var input = new Input(scenario);
@@ -94,15 +133,26 @@ public sealed class FdaFileExtensionEvidenceTests
                 "same.txt", scenario == "default-href", 3, 1, scenario == "no-explicit-href" ? null : scenario == "normalized-href" ? "other.txt" : "same.txt")
         };
         if (scenario == "duplicate-href") attributes.Add(attributes[2] with { Name = "alias:href" });
+        var deleted = scenario.StartsWith("delete-", StringComparison.Ordinal);
+        if (deleted && scenario != "delete-conflict") attributes[1] = attributes[1] with
+        {
+            Value = "delete", IsDefault = scenario == "delete-default",
+            ExplicitValue = scenario is "delete-default" or "delete-no-raw" ? null : scenario == "delete-normalized" ? " delete " : "delete"
+        };
+        if (scenario is "delete-duplicate" or "delete-duplicate-conflict") attributes.Add(attributes[1] with
+            { Name = "alias-operation", Value = scenario == "delete-duplicate" ? "delete" : "new", ExplicitValue = scenario == "delete-duplicate" ? "delete" : "new" });
+        if (scenario == "delete-id-conflict") attributes[0] = attributes[0] with { ExplicitValue = "other" };
+        if (scenario == "delete-no-href") attributes.RemoveAt(2);
         var elements = new List<ParsedXmlElement>
         {
             Element("/root", null, scenario == "wrong-root" ? "other" : profile.RootLocalName,
                 scenario == "wrong-root-namespace" ? "urn:other" : profile.NamespaceUri, [], ["/root/m2"]),
             Element("/root/m2", scenario == "missing-parent" ? "/missing" : scenario == "cycle" ? "/root/m2/leaf" : "/root", module,
                 scenario == "wrong-module-namespace" ? "urn:other" : "", [],
-                scenario == "child-conflict" ? [] : scenario == "duplicate-child" ? ["/root/m2/leaf", "/root/m2/leaf"] : ["/root/m2/leaf"])
+                scenario == "child-conflict" ? [] : scenario == "duplicate-child" ? ["/root/m2/leaf", "/root/m2/leaf"] :
+                independent ? ["/root/m2/leaf", "/root/m2/independent"] : ["/root/m2/leaf"])
         };
-        if (scenario != "missing-leaf") elements.Add(Element("/root/m2/leaf", "/root/m2", "leaf",
+        if (scenario is not ("missing-leaf" or "delete-missing-element")) elements.Add(Element("/root/m2/leaf", "/root/m2", "leaf",
             scenario == "wrong-leaf-namespace" ? "urn:other" : "", attributes, scenario == "cycle" ? ["/root/m2"] : []));
         if (scenario == "duplicate-element") elements.Add(elements[1]);
         if (scenario == "multiple-roots") elements.Add(Element("/second", null, profile.RootLocalName, profile.NamespaceUri, [], []));
@@ -111,14 +161,25 @@ public sealed class FdaFileExtensionEvidenceTests
                 [scenario == "conflicting-leaf-owner" ? "/root/m2/leaf" : "/root/m2"]));
         if (scenario == "unordered") elements.Reverse();
         var leaf = new ParsedPackageLeaf("/root/m2/leaf", scenario == "leaf-parent-conflict" ? "/wrong" : "/root/m2", "leaf", null,
-            "Content", scenario == "operation-conflict" ? "replace" : "new", null, "same.txt", null, null, null, null, true, false,
-            new("0001", scenario == "leaf-location" ? "0000/index.xml" : path, LeafId: "leaf", NodePath: "/root/m2/leaf"));
+            "Content", deleted ? "delete" : scenario == "operation-conflict" ? "replace" : "new", null, scenario == "delete-no-href" ? null : "same.txt", null, null, null, null, true, false,
+            new("0001", scenario is "leaf-location" or "delete-location" ? "0000/index.xml" : path, LeafId: "leaf", NodePath: "/root/m2/leaf"));
         var unknown = leaf with { NodePath = "/missing", Location = leaf.Location with { NodePath = "/missing" } };
         ParsedPackageLeaf[] leaves = scenario switch
         {
             "duplicate-leaf" => [leaf, leaf], "known-before-unknown" => [leaf, unknown],
             "unknown-before-known" => [unknown, leaf], _ => [leaf]
         };
+        if (independent)
+        {
+            const string independentPath = "/root/m2/independent";
+            elements.Add(Element(independentPath, "/root/m2", "leaf", "", [
+                new("ID", "ID", "", "independent", false, 4, 1, "independent"),
+                new("operation", "operation", "", "new", false, 4, 1, "new"),
+                new("xlink:href", "href", "http://www.w3c.org/1999/xlink", "same.txt", false, 4, 1, "same.txt")], []));
+            var independentLeaf = leaf with { NodePath = independentPath, Id = "independent", Operation = "new", Href = "same.txt",
+                Location = leaf.Location with { LogicalPath = path, NodePath = independentPath, LeafId = "independent" } };
+            leaves = independentFirst ? [independentLeaf, .. leaves] : [.. leaves, independentLeaf];
+        }
         var backbone = new ParsedBackbone(path, scenario == "wrong-profile" ? PackageValidationCatalog.IchProfile : PackageValidationCatalog.UsProfile,
             scenario == "wrong-kind" ? BackboneKind.UsRegional : BackboneKind.Ich, scenario != "unread", scenario == "dtd-fail" ? CheckStatus.Fail : CheckStatus.Pass,
             profile.DocumentTypeName, null, null, elements, [], leaves, [], []);

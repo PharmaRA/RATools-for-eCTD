@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1255第四轮：delete排除的原始操作证据（仍Partial，主代理限定只读自审及终态核对通过）。** 1119/1130已提交`29a0819`。delete叶在定位、ID和唯一非默认原始operation与派生操作一致后才排除，原文缺失、默认、规范化或重复冲突不能形成Pass。真实delete不要求href，原格式表、模块判据和非delete路径预算不变。
+
+red五项1过4败，真实delete对照通过而不可信delete误Pass；candidate七类 **245/245、0失败/跳过**（1255证据64含新增17、原规则13、附加格式37、XML42、生命周期49、文件28、交付12），覆盖原文/默认/规范化/重复冲突、叶定位/ID/缺元素、无href真实delete、两种顺序及零/一条finding额度下独立错误保留。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1255-binding-delete-evidence-candidate-20261128`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及顶层build/test退出0；两进程树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。6交付/直接依赖输入SHA绑定；manifest SHA`9de3178e3cf142ba5b41ac8ff6a550236de798803c81a1059dd912717f6405dd`、TRX SHA`151f33172fadba1c9364a5d1ecc156f4513300422c47ff3b31b9454a64f98880`；目录167条canonical SHA`3d2908de92df6194a85a844220e1dfc9b9d444cf68de687cef9faad6319816f5`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1255-binding-delete-evidence-*-20261128`和`backups/fda1255-delete-evidence-20261128/evidence/`，bin/obj仅回收。file-v120、PDF-validator-v50、PdfPig适配器v43，XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。区域/用途/剩余格式等依赖保留；下一按序1314、1344及后续可执行项。
+
 **FDA1119/1130第四轮：恢复STF的条件支持文件检查（仍Partial，主代理限定只读自审及终态核对通过）。** 1102已提交`3b831ef`。共用检查接入独立恢复STF观察，要求当前捕获SHA、实际study根及定位、固定STF DTD和唯一失败无根US区域观察；普通/恢复同路径冲突统一隔离。普通STF集合、共享发现器、原区域失败及支持文件政策不变；恢复候选只保留确定支持文件错误，不授权整体Pass。
 
 首red四败均为夹具ICH叶缺checksum导致恢复前提未满足，不计业务红灯；补齐必需属性且明确断言ICH DTD通过后，red2四项身份前提全过、规则均漏报NE。candidate八类406/406；自审补六项精确工作/额度边界后final八类 **412/412、0失败/跳过**（条件45含新增12、身份56含新增31、主DTD23、1901为134、2002为72、XML42、文件28、交付12）。覆盖完整/尾部损坏实际STF、缺DTD/样式/values、坏DTD/样式、缺实际根、捕获/根定位/固定DTD/区域身份拒绝、重复候选/跨集合冲突、独立普通STF错误、取消和零/一条finding额度。主代理限定只读自审通过，无子代理。
