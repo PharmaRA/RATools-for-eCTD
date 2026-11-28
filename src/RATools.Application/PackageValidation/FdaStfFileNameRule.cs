@@ -22,6 +22,10 @@ internal static class FdaStfFileNameRule
             return new(RuleId, CheckStatus.NotApplicable, "The selected date precedes the effective date of FDA 1884.");
         if (!context.HasArchivedOfficialSource(BundledOfficialSources.StfSpecification))
             return Unknown("The captured STF specification is required.");
+        if (lifecycle.InputDigest != packages.Target.InputDigest || lifecycle.HistoryManifestDigest != packages.Baseline.Digest ||
+            lifecycle.RulesDigest != context.Catalog.Digest || lifecycle.AssetManifestDigest != context.Assets.Digest ||
+            lifecycle.LimitsDigest != packages.Target.Limits.Digest())
+            return Unknown("Lifecycle facts must match the selected capture, history, rules, assets and limits.");
 
         var bindings = PackageStfBindingReader.Read(packages, lifecycle, context, cancellationToken);
         var incomplete = !bindings.TargetScopeComplete;
@@ -53,6 +57,8 @@ internal static class FdaStfFileNameRule
                     if (xml.InputDigest != bound.InputDigest) continue;
                     foreach (var observed in xml.StudyTaggingFiles.Documents)
                     { Tick(); if (observed.LogicalPath == document.LogicalPath) observations++; }
+                    foreach (var observed in xml.StudyTaggingFiles.RegionalMisclassificationCandidates)
+                    { Tick(); if (observed.LogicalPath == document.LogicalPath) observations++; }
                 }
                 if (observations != 1) { incomplete = true; continue; }
                 var roots = new List<ParsedXmlElement>();
@@ -60,25 +66,50 @@ internal static class FdaStfFileNameRule
                 if (roots.Count != 1 || roots[0] is not { Name: "ectd:study", LocalName: "study", NamespaceUri: "http://www.ich.org/ectd" })
                 { incomplete = true; continue; }
                 if (bound.IsTarget) knownCurrentPaths.Add(document.LogicalPath);
-                applicable = true;
-                incomplete |= !document.ReadComplete || document.DtdStatus != CheckStatus.Pass;
-                var name = document.LogicalPath[(document.LogicalPath.LastIndexOf('/') + 1)..];
-                var expected = "stf-<study-id>.xml";
-                if (name.StartsWith("stf-", StringComparison.Ordinal))
-                {
-                    var id = StudyId(document);
-                    if (id is null) { incomplete = true; continue; }
-                    expected = "stf-" + id + ".xml";
-                    if (string.Equals(name, expected, StringComparison.Ordinal)) continue;
-                }
-                if (remaining <= 0) { incomplete = true; continue; }
-                remaining--;
-                findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
-                    "An identified STF filename does not match stf- followed by its study-id and .xml.",
-                    roots[0].Location with { FieldPath = "file-name/study-id", Files = [new(bound.SourceId, document.LogicalPath)] },
-                    Expected: expected, Actual: name));
-                retainProgress?.Invoke(new(RuleId, CheckStatus.Fail, "An STF naming violation is established; other identities may remain unknown.", findings.ToArray()));
+                CheckName(document, roots[0], bound.SourceId);
             }
+            var targetXml = new List<PackageXmlInspection>();
+            foreach (var xml in lifecycle.XmlInspections)
+            {
+                Tick();
+                if (xml.InputDigest == packages.Target.InputDigest && xml.ProfileSnapshotId == lifecycle.ProfileSnapshotId) targetXml.Add(xml);
+            }
+            if (targetXml.Count == 1 && targetXml[0].RulesDigest == context.Catalog.Digest &&
+                targetXml[0].AssetManifestDigest == context.Assets.Digest && targetXml[0].LimitsDigest == packages.Target.Limits.Digest())
+            {
+                var xml = targetXml[0];
+                if (xml.StudyTaggingFiles.RegionalMisclassificationCandidates.Count > 0)
+                {
+                    incomplete = true; // Recovery does not qualify ordinary discovery or the failed regional backbone.
+                    var files = new Dictionary<string, PackageInputFile>(StringComparer.Ordinal);
+                    foreach (var file in packages.Target.Manifest.Files)
+                    {
+                        Tick();
+                        if (!files.TryAdd(file.LogicalPath, file)) return Unknown("Captured file identities are ambiguous.");
+                    }
+                    var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+                    foreach (var observation in lifecycle.XmlInspections)
+                    {
+                        Tick();
+                        if (observation.InputDigest != packages.Target.InputDigest) continue;
+                        foreach (var document in observation.StudyTaggingFiles.Documents)
+                        { Tick(); counts[document.LogicalPath] = counts.GetValueOrDefault(document.LogicalPath) + 1; }
+                        foreach (var document in observation.StudyTaggingFiles.RegionalMisclassificationCandidates)
+                        { Tick(); counts[document.LogicalPath] = counts.GetValueOrDefault(document.LogicalPath) + 1; }
+                    }
+                    foreach (var document in xml.StudyTaggingFiles.RegionalMisclassificationCandidates)
+                    {
+                        Tick();
+                        if (counts.GetValueOrDefault(document.LogicalPath) != 1 ||
+                            !document.LogicalPath.StartsWith(targetNumber + "/", StringComparison.Ordinal) ||
+                            !files.TryGetValue(document.LogicalPath, out var captured) || captured.Sha256 != document.CapturedSha256 ||
+                            QualifiedRecovery(xml, document) is not { } root) continue;
+                        knownCurrentPaths.Add(document.LogicalPath);
+                        CheckName(document, root, packages.Target.SourceId);
+                    }
+                }
+            }
+            else incomplete = true;
             // Only a qualified current owner selects historical content. Current
             // confirmed STF identity is independent of owner operation evidence.
             foreach (var xml in lifecycle.XmlInspections)
@@ -147,7 +178,61 @@ internal static class FdaStfFileNameRule
         catch (NameWorkLimitException) { incomplete = true; }
         cancellationToken.ThrowIfCancellationRequested();
         return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : applicable ? CheckStatus.Pass : CheckStatus.NotApplicable,
-            "Compared full filenames with stf- plus complete decoded study-id plus .xml. Study-id character admissibility is not qualified; matching names do not establish complete FDA 1884 coverage.", findings);
+            "Compared full filenames with stf- plus complete decoded study-id plus .xml, including separately qualified current regional-misclassification observations. Recovery does not qualify ordinary inventory. Study-id character admissibility is not qualified; matching names do not establish complete FDA 1884 coverage.", findings);
+
+        void CheckName(ParsedStudyTaggingFile document, ParsedXmlElement root, string sourceId)
+        {
+            applicable = true;
+            incomplete |= !document.ReadComplete || document.DtdStatus != CheckStatus.Pass;
+            var name = document.LogicalPath[(document.LogicalPath.LastIndexOf('/') + 1)..];
+            var expected = "stf-<study-id>.xml";
+            if (name.StartsWith("stf-", StringComparison.Ordinal))
+            {
+                var id = StudyId(document);
+                if (id is null) { incomplete = true; return; }
+                expected = "stf-" + id + ".xml";
+                if (string.Equals(name, expected, StringComparison.Ordinal)) return;
+            }
+            if (remaining <= 0) { incomplete = true; return; }
+            remaining--;
+            findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
+                "An identified STF filename does not match stf- followed by its study-id and .xml.",
+                root.Location with { FieldPath = "file-name/study-id", Files = [new(sourceId, document.LogicalPath)] },
+                Expected: expected, Actual: name));
+            retainProgress?.Invoke(new(RuleId, CheckStatus.Fail, "An STF naming violation is established; other identities may remain unknown.", findings.ToArray()));
+        }
+
+        ParsedXmlElement? QualifiedRecovery(PackageXmlInspection xml, ParsedStudyTaggingFile document)
+        {
+            if (!context.Assets.Assets.TryGetValue("stf-dtd", out var asset) ||
+                asset.Sha256 != "e6d47695501e263534a89a2b7bf7018c92e12a11c3dd82fc1d0c462bfa52c81f" ||
+                asset.LogicalPath != "util/dtd/ich-stf-v2-2.dtd") return null;
+            ParsedBackbone? regional = null;
+            foreach (var backbone in xml.Backbones)
+            {
+                Tick();
+                if (backbone.LogicalPath != document.LogicalPath) continue;
+                if (regional is not null) return null;
+                regional = backbone;
+            }
+            if (regional is null || regional.Kind != BackboneKind.UsRegional || regional.ProfileSnapshotId != lifecycle.ProfileSnapshotId ||
+                regional.ReadComplete || regional.DtdStatus == CheckStatus.Pass || regional.Elements.Count != 0) return null;
+            var pinned = false;
+            foreach (var resolved in document.ResolvedAssets) { Tick(); if (resolved == "stf-dtd") pinned = true; }
+            ParsedXmlElement? root = null;
+            var paths = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var element in document.Elements)
+            {
+                Tick();
+                if (!paths.Add(element.NodePath)) return null;
+                if (element.ParentPath is not null) continue;
+                if (root is not null) return null;
+                root = element;
+            }
+            return pinned && root is { Name: "ectd:study", LocalName: "study", NamespaceUri: "http://www.ich.org/ectd" } &&
+                root.Location.SequenceNumber == targetNumber && root.Location.LogicalPath == document.LogicalPath &&
+                root.Location.NodePath == root.NodePath ? root : null;
+        }
 
         bool QualifiedCurrentOwner(StfOwnerBinding owner)
         {

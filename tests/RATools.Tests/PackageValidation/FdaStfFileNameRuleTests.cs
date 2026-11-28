@@ -15,6 +15,174 @@ public sealed class FdaStfFileNameRuleTests
     private const string RuleId = "FDA47-1884";
 
     [Theory]
+    [InlineData("wrong.xml", "recovered", CheckStatus.Fail)]
+    [InlineData("wrong.xml", "recovered-tail", CheckStatus.Fail)]
+    [InlineData("stf-B.xml", "recovered", CheckStatus.Fail)]
+    [InlineData("stf-A.xml", "recovered", CheckStatus.NotEvaluated)]
+    [InlineData("stf-B.xml", "recovered-tail", CheckStatus.NotEvaluated)]
+    public async Task RecoveredActualStfKeepsPrefixAndCompleteStudyIdBoundaries(string name, string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(name, "A", scenario);
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        Assert.Empty(xml.StudyTaggingFiles.Documents);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        Assert.Equal(scenario != "recovered-tail", recovered.ReadComplete);
+        Assert.Contains("stf-dtd", recovered.ResolvedAssets);
+        Assert.Equal("study", Assert.Single(recovered.Elements, e => e.ParentPath is null).LocalName);
+        var check = Inspect(fixture)!;
+        Assert.Equal(expected, check.Status);
+        if (expected == CheckStatus.Fail)
+        {
+            var finding = Assert.Single(check.Findings);
+            Assert.Equal(name, finding.Actual);
+            Assert.Equal("0001/m4/study/" + name, finding.Location.LogicalPath);
+            Assert.Equal(name.StartsWith("stf-", StringComparison.Ordinal) ? "stf-A.xml" : "stf-<study-id>.xml", finding.Expected);
+        }
+        else Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("capture")]
+    [InlineData("history-path")]
+    [InlineData("no-root")]
+    [InlineData("root-name")]
+    [InlineData("root-namespace")]
+    [InlineData("root-sequence")]
+    [InlineData("root-path")]
+    [InlineData("root-node")]
+    [InlineData("duplicate-element")]
+    [InlineData("no-dtd")]
+    [InlineData("duplicate-candidate")]
+    [InlineData("cross-collection")]
+    [InlineData("no-regional")]
+    [InlineData("duplicate-regional")]
+    [InlineData("regional-complete")]
+    [InlineData("regional-pass")]
+    [InlineData("regional-elements")]
+    [InlineData("regional-profile")]
+    [InlineData("regional-kind")]
+    [InlineData("xml-rules")]
+    [InlineData("xml-assets")]
+    [InlineData("xml-limits")]
+    [InlineData("xml-duplicate")]
+    [InlineData("lifecycle-rules")]
+    [InlineData("lifecycle-assets")]
+    public async Task RecoveryNameRequiresUniqueCaptureBoundIdentity(string scenario)
+    {
+        var check = Inspect(AlterRecovery(await Fixture("wrong.xml", "A", "recovered"), scenario))!;
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("capture", 0)]
+    [InlineData("capture", 1)]
+    [InlineData("cross-collection", 1)]
+    [InlineData("duplicate-candidate", 1)]
+    public async Task UnknownRecoveryDoesNotHideIndependentOrdinaryNameFailure(string scenario, int budget)
+    {
+        var check = Inspect(AlterRecovery(await Fixture("wrong.xml", "A", "recovered-independent"), scenario), budget)!;
+        Assert.Equal(budget == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        if (budget == 0) Assert.Empty(check.Findings);
+        else Assert.Equal("ordinary-wrong.xml", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("stf-A.xml", " A ", CheckStatus.Fail)]
+    [InlineData("stf-A.xml", "", CheckStatus.NotEvaluated)]
+    [InlineData("wrong.xml", "", CheckStatus.Fail)]
+    [InlineData("stf-a.xml", "A", CheckStatus.Fail)]
+    [InlineData("stf-A.B.xml", "A.B", CheckStatus.NotEvaluated)]
+    public async Task RecoveryKeepsDecodedStudyIdComparisonPolicy(string name, string id, CheckStatus expected)
+        => Assert.Equal(expected, Inspect(await Fixture(name, id, "recovered"))!.Status);
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task RecoveryNameHonorsFindingBudget(int budget, CheckStatus expected)
+    {
+        var check = Inspect(await Fixture("wrong.xml", "A", "recovered"), budget)!;
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(budget, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecoveryNameCancellationRetainsPendingOrKnownFailure(bool afterFailure)
+    {
+        var fixture = await Fixture("wrong.xml", "A", "recovered");
+        using var cancellation = new CancellationTokenSource();
+        RuleCheckResult? retained = null;
+        Assert.ThrowsAny<OperationCanceledException>(() => Inspect(fixture, progress: result =>
+        { retained = result; if (!afterFailure || result.Status == CheckStatus.Fail) cancellation.Cancel(); }, token: cancellation.Token));
+        Assert.Equal(afterFailure ? CheckStatus.Fail : CheckStatus.NotEvaluated, retained!.Status);
+    }
+
+    [Fact]
+    public async Task RecoveryNameStopsAtTheExactWorkBoundaryWithoutReopeningCapture()
+    {
+        var fixture = await Fixture("stf-B.xml", "A", "recovered");
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var capture = (Capture)fixture.Packages.Target;
+        RuleCheckResult WithBudget(int work)
+        {
+            capture.Limits = new() { MaxXmlNodes = work };
+            var changed = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, capture.Limits.Digest(),
+                xml.Backbones, xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles);
+            return Inspect(ReplaceXml(fixture, changed), 1)!;
+        }
+        var lower = 1;
+        var upper = 16384;
+        Assert.Equal(CheckStatus.NotEvaluated, WithBudget(lower).Status);
+        Assert.Equal(CheckStatus.Fail, WithBudget(upper).Status);
+        while (upper - lower > 1)
+        {
+            var middle = (upper + lower) / 2;
+            if (WithBudget(middle).Status == CheckStatus.Fail) upper = middle;
+            else lower = middle;
+        }
+        Assert.Empty(WithBudget(lower).Findings);
+        Assert.Equal("stf-A.xml", Assert.Single(WithBudget(upper).Findings).Expected);
+    }
+
+    private static FixtureData AlterRecovery(FixtureData fixture, string scenario)
+    {
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        var roots = recovered.Elements.Select(element => new ParsedXmlElement(element.NodePath, element.ParentPath,
+            scenario == "root-name" && element.ParentPath is null ? "foreign:study" : element.Name, element.LocalName,
+            scenario == "root-namespace" && element.ParentPath is null ? "urn:foreign" : element.NamespaceUri,
+            element.Attributes.Values, element.Children, element.Text, element.Location with
+            {
+                SequenceNumber = scenario == "root-sequence" ? "0000" : element.Location.SequenceNumber,
+                LogicalPath = scenario == "root-path" ? "0001/foreign.xml" : element.Location.LogicalPath,
+                NodePath = scenario == "root-node" ? "/foreign" : element.Location.NodePath
+            })).ToArray();
+        var alteredStf = new ParsedStudyTaggingFile(scenario == "history-path" ? "0000/m4/study/wrong.xml" : recovered.LogicalPath,
+            scenario == "capture" ? new string('f', 64) : recovered.CapturedSha256, recovered.ReadComplete, recovered.DtdStatus,
+            recovered.SystemIdentifier, scenario == "no-root" ? [] : scenario == "duplicate-element" ? roots.Concat(roots) : roots,
+            recovered.ProcessingInstructions, scenario == "no-dtd" ? [] : recovered.ResolvedAssets);
+        var regional = Assert.Single(xml.Backbones, b => b.LogicalPath == recovered.LogicalPath);
+        var alteredRegional = new ParsedBackbone(regional.LogicalPath, scenario == "regional-profile" ? "foreign" : regional.ProfileSnapshotId,
+            scenario == "regional-kind" ? BackboneKind.Ich : regional.Kind, scenario == "regional-complete", scenario == "regional-pass" ? CheckStatus.Pass : regional.DtdStatus,
+            regional.DocumentTypeName, regional.SystemIdentifier, regional.PublicIdentifier, scenario == "regional-elements" ? roots : regional.Elements,
+            regional.Nodes, regional.Leaves, regional.IdIndex.Values.SelectMany(ids => ids), regional.ResolvedAssets);
+        var backbones = xml.Backbones.Where(b => b != regional)
+            .Concat(scenario == "no-regional" ? [] : scenario == "duplicate-regional" ? [regional, alteredRegional] : [alteredRegional]);
+        var changed = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, scenario == "xml-assets" ? new string('f', 64) : xml.AssetManifestDigest,
+            scenario == "xml-limits" ? new string('f', 64) : xml.LimitsDigest, backbones, xml.Checks,
+            scenario == "xml-rules" ? new string('f', 64) : xml.RulesDigest,
+            new(xml.StudyTaggingFiles.InventoryComplete, xml.StudyTaggingFiles.Documents.Concat(scenario == "cross-collection" ? [recovered] : []),
+                xml.StudyTaggingFiles.Findings, scenario == "duplicate-candidate" ? [recovered, alteredStf] : [alteredStf]));
+        var lifecycle = new PackageLifecycleInspection(fixture.Packages, fixture.Lifecycle.ProfileSnapshotId,
+            scenario == "xml-duplicate" ? [xml, changed] : [changed], fixture.Lifecycle.Events, fixture.Lifecycle.States, fixture.Lifecycle.Checks,
+            scenario == "lifecycle-rules" ? new string('f', 64) : fixture.Lifecycle.RulesDigest,
+            scenario == "lifecycle-assets" ? new string('f', 64) : fixture.Lifecycle.AssetManifestDigest);
+        return fixture with { Lifecycle = lifecycle };
+    }
+
+    [Theory]
     [InlineData("stf-A.xml", "A", "valid", CheckStatus.Pass)]
     [InlineData("stf-a.xml", "A", "valid", CheckStatus.Fail)]
     [InlineData("STF-A.xml", "A", "valid", CheckStatus.Fail)]
@@ -284,7 +452,8 @@ public sealed class FdaStfFileNameRuleTests
                 Assert.Equal("0000/m4/study/" + name, Assert.Single(historicalXml.StudyTaggingFiles.Documents).LogicalPath);
             }
         }
-        else if (scenario == "ordinary") Assert.Empty(targetXml.StudyTaggingFiles.Documents);
+        else if (scenario == "recovered-independent") Assert.Equal("0001/m4/study/ordinary-wrong.xml", Assert.Single(targetXml.StudyTaggingFiles.Documents).LogicalPath);
+        else if (scenario == "ordinary" || scenario.StartsWith("recovered", StringComparison.Ordinal)) Assert.Empty(targetXml.StudyTaggingFiles.Documents);
         else
         {
             Assert.Equal(scenario == "two" ? 2 : 1, targetXml.StudyTaggingFiles.Documents.Count);
@@ -328,17 +497,24 @@ public sealed class FdaStfFileNameRuleTests
             section.Add(Leaf("report", "m4/study/report.pdf"));
             var root = new XElement(XName.Get("ectd", "http://www.ich.org/ectd"), new XAttribute(XNamespace.Xmlns + "ectd", "http://www.ich.org/ectd"), new XAttribute(XNamespace.Xmlns + "xlink", "http://www.w3c.org/1999/xlink"), new XAttribute("dtd-version", "3.2"),
                 new XElement("m1-administrative-information-and-prescribing-information", Leaf("regional", "m1/us/us-regional.xml")), new XElement("m4-nonclinical-study-reports", section));
+            if (scenario.StartsWith("recovered", StringComparison.Ordinal))
+            {
+                var owner = section.Elements("leaf").Single(element => (string?)element.Attribute("ID") == "owner");
+                owner.Remove();
+                root.Element("m1-administrative-information-and-prescribing-information")!.Add(owner);
+            }
             _files[sequence + "/index.xml"] = Encoding.UTF8.GetBytes(new XDocument(new XDocumentType("ectd:ectd", null, "util/dtd/ich-ectd-3-2.dtd", null), root).ToString());
             const string declaration = "<!DOCTYPE ectd:study SYSTEM '../../util/dtd/ich-stf-v2-2.dtd'>";
             var studyId = scenario == "missing-id" ? "" : scenario == "char-reference" ? "<study-id>&#65;</study-id>" : new XElement("study-id", id).ToString(SaveOptions.DisableFormatting);
             var stf = declaration + "<ectd:study xmlns:ectd='http://www.ich.org/ectd' xmlns:xlink='http://www.w3.org/1999/xlink' dtd-version='2.2'><study-identifier><title>A</title>" + studyId + "</study-identifier><study-document/></ectd:study>";
-            if (scenario == "tail") stf = stf[..^8];
+            if (scenario is "tail" or "recovered-tail") stf = stf[..^8];
             if (scenario == "wrong-root") stf = declaration + "<other/>";
             if (scenario == "missing-root") stf = declaration;
             if (scenario == "ordinary") stf = "%PDF-1.4 ordinary";
             if (!scenario.StartsWith("history", StringComparison.Ordinal)) _files[sequence + "/m4/study/" + name] = Encoding.UTF8.GetBytes(stf);
             if (scenario == "history-and-current") _files[sequence + "/m4/study/current-wrong.xml"] = Encoding.UTF8.GetBytes(stf);
             if (scenario == "two") _files[sequence + "/m4/study/also-wrong.xml"] = Encoding.UTF8.GetBytes(stf);
+            if (scenario == "recovered-independent") _files[sequence + "/m4/study/ordinary-wrong.xml"] = Encoding.UTF8.GetBytes(stf);
             _files[sequence + "/m4/study/report.pdf"] = "%PDF-1.4 fixture"u8.ToArray();
             Manifest = new(app, sequence, _files.Select(file => new PackageInputFile(file.Key, file.Value.Length, Convert.ToHexString(SHA256.HashData(file.Value)).ToLowerInvariant(), Convert.ToHexString(MD5.HashData(file.Value)).ToLowerInvariant())), [], [], []);
         }
@@ -349,7 +525,7 @@ public sealed class FdaStfFileNameRuleTests
         public PackageInputManifest Manifest { get; }
         public string? ArchiveSha256 => null;
         public string InputDigest => Manifest.Digest;
-        public PackageReadLimits Limits { get; } = new();
+        public PackageReadLimits Limits { get; set; } = new();
         public Stream OpenRead(string path) => Armed ? throw new InvalidOperationException("Use frozen XML only.") : new MemoryStream(_files[path], false);
         public Task VerifyUnchangedAsync(CancellationToken cancellationToken = default) => Armed ? throw new InvalidOperationException("Use frozen identity only.") : Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
