@@ -197,7 +197,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
     }
 
     private void Tick() { token.ThrowIfCancellationRequested(); if (_work-- <= 0) throw new PdfInspectionLimitException("Bookmark evidence budget exceeded."); }
-    private IToken? Resolve(IToken? value) { Tick(); return resolve(value); }
+    private IToken? Resolve(IToken? value) { Tick(); var resolved = resolve(value); token.ThrowIfCancellationRequested(); return resolved; }
     private string? Name(IToken? value) => (Resolve(value) as NameToken)?.Data;
     private static string? Text(IToken? value) => value switch { StringToken text => text.Data, HexToken text => text.Data, _ => null };
     private static bool HasAny(DictionaryToken dictionary, params string[] names) => names.Any(name => dictionary.ContainsKey(NameToken.Create(name)));

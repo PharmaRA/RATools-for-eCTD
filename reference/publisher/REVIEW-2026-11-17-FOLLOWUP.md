@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5110第五轮：共享书签解析回调取消边界（仍Partial，主代理限定只读自审及终态核对通过）。** 路径唯一性已提交`e24a587`。`PdfPigPackageBookmarkReader.Resolve`在回调正常返回后立即检查取消，避免null或未解析对象触发提前未知返回；原Tick次数、普通异常/局部限额未知、输入变化和直接取消传播语义保持。未修改任何书签业务判据。
+
+red两项全部失败，回调取消后分别返回null/原始间接引用均未抛OperationCanceledException；candidate六类 **294/294**（5110为94含新增4、5105为94、5115为54、PdfPig17、PDF管线23、交付12），consumers复用同一构建五类 **449/449**（5100为111、5101为58、5102为93、5103为89、5117为98）。共11类 **743/743、0失败/跳过**，两个未取消对照保持无证据；未将两组计成一次全仓测试。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`；两组Evidence分别为`.artifacts/local-check/fda5110-resolver-cancellation-candidate-20261129`和`fda5110-resolver-cancellation-consumers-20261129`，第二组显式`-BuildFrom`指向第一组build，QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见各自summary.json。三Build及两个test退出0；构建26/26、两组测试各5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。6直接输入SHA绑定，两组程序集SHA`b9f25f13e775a84d700e5899f2974f464ce8ee7e10b6552a62146d01402c2b9a`及manifest SHA`114ea386cb84bf6cd529c6ff4fa3ceea827272749b71f5658fb0bbee14ff1a05`一致；两TRX SHA分别`4daacde3b75483b9ece86fe8adc6fd09743133228d5e3f30427840e4ea6f6a53`、`f672527da222c52ddfbea764e4c0132f47463d00231a02c93471adc175c806b6`。目录167条canonical SHA`4f5552e5d045df195fb9fc3ef94a2ab2ccb8b21d491a81fb72aa10b4bda84f80`独立合同通过。
+
+证据及校验副本位于`.artifacts/local-check/fda5110-resolver-cancellation-*-20261129`和`backups/fda5110-resolver-cancellation-20261129/evidence/`；红测及候选两轮实际构建bin/obj仅回收，consumers无独立构建。PdfPig-v45，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。本轮顺序已推进至5217，已证实可执行缺口已闭合；正式规范/模型适用性、历史申报见证、实际表单身份、尚未资格的PDF动作/编码/命名目标等依赖继续保留，不能将局部绿测或队列遍历写成全部完整覆盖。
+
 **FDA5110第四轮：冻结不活动书签路径唯一性（仍Partial，主代理限定只读自审及终态核对通过）。** 5055已提交`3fee0e7`。先完整有界统计路径，再发布唯一且非空定位的书签；重复观察不授权finding，也不占用其他独立书签的finding额度。未改Count零值、动作/子节点缺失语义或共享书签读取器。
 
 red四项全部失败，重复单独观察误Fail，与唯一书签混合的三个顺序均错误发布三条finding；candidate六类 **290/290、0失败/跳过**（不活动书签90含新增20、外部书签94、非相对书签54、PdfPig17、PDF管线23、交付12）。覆盖null/空/空白定位、完整扫描前不得发布、构造器文件计数后工作3/4/5边界、零/一/二条额度和取消后仅保留唯一finding快照。主代理限定只读自审通过，无子代理，candidate即最终证据。

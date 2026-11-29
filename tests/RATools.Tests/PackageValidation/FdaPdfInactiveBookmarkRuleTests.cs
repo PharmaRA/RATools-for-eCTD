@@ -15,6 +15,45 @@ public sealed class FdaPdfInactiveBookmarkRuleTests
     private const string RuleId = "FDA47-5110";
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ResolverReturningAfterCancellationCannotDowngradeToUnknown(bool returnOriginal)
+    {
+        using var stream = new MemoryStream(Build("inactive"));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var calls = 0;
+        var reader = new PdfPigPackageBookmarkReader(value =>
+        {
+            calls++; cancellation.Cancel();
+            return returnOriginal ? value : null;
+        }, new(), cancellation.Token);
+        Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Catalog.CatalogDictionary));
+        Assert.Equal(1, calls);
+        Assert.Empty(reader.InactiveBookmarks);
+        Assert.Empty(reader.ExternalBookmarks);
+        Assert.Empty(reader.MultipleActions);
+        Assert.Empty(reader.NonInheritingZooms);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UncancelledUnresolvedResolverStillProducesNoEvidence(bool returnOriginal)
+    {
+        using var stream = new MemoryStream(Build("inactive"));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        var calls = 0;
+        var reader = new PdfPigPackageBookmarkReader(value => { calls++; return returnOriginal ? value : null; }, new(), CancellationToken.None);
+        Assert.Empty(reader.Read(document.Structure.Catalog.CatalogDictionary));
+        Assert.Equal(1, calls);
+        Assert.Empty(reader.InactiveBookmarks);
+        Assert.Empty(reader.ExternalBookmarks);
+        Assert.Empty(reader.MultipleActions);
+        Assert.Empty(reader.NonInheritingZooms);
+    }
+
+    [Theory]
     [InlineData("duplicate-only")]
     [InlineData("unique-first")]
     [InlineData("unique-last")]
