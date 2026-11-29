@@ -62,7 +62,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         if (!HasAny(annotation, "A", "Dest", "AA") &&
                             (!Has(annotation, "StructParent") || Get(annotation, "StructParent") is NumericToken { HasDecimalPlaces: false, Long: >= 0 }))
                             inactive.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]", pageIndex + 1)));
-                        if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true).Read(annotation) is int count && count > 1)
+                        if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true).Read(annotation) is int count && count > 1)
                             actions.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A", pageIndex + 1, count)));
                         var kind = ReadExternal(annotation, catalog);
                         if (kind is PdfExternalHyperlinkKind.Web or PdfExternalHyperlinkKind.Email)

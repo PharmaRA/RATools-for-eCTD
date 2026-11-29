@@ -17,6 +17,98 @@ public sealed class FdaPdfMultipleHyperlinkActionsRuleTests
     private const string RuleId = "FDA47-5203";
 
     [Theory]
+    [InlineData("dictionary", "[0 /FitR 0 0 100 100]", "[0 /Fit]", "2")]
+    [InlineData("array", "[0 /Fit]", "[0 /FitB]", "2")]
+    [InlineData("nested", "[0 /FitBH null]", "[1 /FitBV 0]", "3")]
+    [InlineData("indirect", "[0 /FitBV null]", "[0 /FitR -10 -20 100 200]", "2")]
+    [InlineData("three", "[0 /FitB]", "[0 /FitBH 100]", "3")]
+    public async Task CompleteBoxFitPageLinkChainRetainsEveryAction(string scenario, string destination, string nextDestination, string count)
+    {
+        var result = await Run(await Fixture(Build(scenario, destination, nextDestination)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal(count, Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitB 0]")]
+    [InlineData("[0 /FitBH]")]
+    [InlineData("[0 /FitBV null 1]")]
+    [InlineData("[0 /FitBH (0)]")]
+    [InlineData("[0 /FitBV false]")]
+    [InlineData("[0 /FitR null 0 100 100]")]
+    [InlineData("[0 /FitR 0 null 100 100]")]
+    [InlineData("[0 /FitR 0 0 null 100]")]
+    [InlineData("[0 /FitR 0 0 100 null]")]
+    [InlineData("[0 /FitR 0 0 100]")]
+    [InlineData("[0 /FitR 0 0 100 100 1]")]
+    [InlineData("[0 /FitR 0 0 0 100]")]
+    [InlineData("[0 /FitR 100 0 0 100]")]
+    [InlineData("[0 /FitR 0 100 100 0]")]
+    [InlineData("[-1 /FitB]")]
+    [InlineData("[0.5 /FitBH null]")]
+    [InlineData("[3 0 R /FitBV 0]")]
+    public async Task InvalidBoxFitTailCannotPublishPartialPageLinkCount(string following)
+    {
+        var result = await Run(await Fixture(Build("dictionary", "[0 /FitB]", following)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Empty(facts.MultipleHyperlinkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("single")]
+    [InlineData("empty-array")]
+    [InlineData("null")]
+    [InlineData("invalid")]
+    [InlineData("unknown-action")]
+    [InlineData("wrong-type")]
+    [InlineData("bad-file")]
+    [InlineData("cycle")]
+    [InlineData("conflict")]
+    [InlineData("hidden")]
+    [InlineData("bookmark")]
+    [InlineData("open-action")]
+    public async Task BoxFitDoesNotBypassPageIdentityOrCompleteChain(string scenario)
+    {
+        var result = await Run(await Fixture(Build(scenario, "[0 /FitBH null]", "[0 /FitR 0 0 100 100]")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Empty(facts.MultipleHyperlinkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task BoxFitPageLinkChainHonorsAllowanceAndCancelledProgress(int remaining)
+    {
+        var fixture = await Fixture(Build("dictionary", "[0 /FitB]", "[0 /FitR 0 0 100 100]"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        Assert.Equal(remaining, run.FindingCount);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status); Assert.Single(retained.Findings);
+    }
+
+    [Fact]
+    public async Task BoxFitPageLinkChainRemainsPartialInReport()
+    {
+        var fixture = await Fixture(Build("dictionary", "[0 /FitBH null]", "[0 /FitBV 0]"));
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
     [InlineData("dictionary", "[0 /FitH null]", "[0 /Fit]", "2")]
     [InlineData("array", "[0 /Fit]", "[0 /FitV 0]", "2")]
     [InlineData("nested", "[0 /FitH 100]", "[1 /FitV null]", "3")]

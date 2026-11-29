@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5203第五轮：FitR/FitB系列完整页面链接动作链（仍Partial，主代理限定只读自审及终态核对通过）。** 5200/5202已提交`e552872`。仅在完整页面Link/批注身份门槛后的调用开启allowBoxFit，复用已验证的完整动作链算法及本轮已核Adobe表8.2/8.43/8.50；共享开关默认关闭，书签与页面身份分别成立，5217缩放策略不变。
+
+red五项全败，真实解析/完整页树前提通过后预期Fail实际NE；candidate **165/165**（5203新增37），同构建consumers **220/220**（5103为168、PdfPig17、PDF管线23、交付12），最终五类 **385/385、0失败/跳过**。覆盖字典/数组/嵌套/间接/三动作、错误尾部/null/矩形、完整链/页面身份拒绝、额度/取消及Partial报告；5103测试的页面链接旧未知对照随新增支持更新，不借作书签finding。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，QualifiedGuard=`remaining107-qualification-20261121-v3`；Evidence=`.artifacts/local-check/fda5203-fit-box-{red,candidate,consumers}-20261129`，consumers显式BuildFrom=`candidate/build`，精确Filter见summary.json。红测build0/test1；候选三Build及两组test退出0。构建26/26、各测试5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。七交付/直接依赖输入SHA绑定；两组程序集SHA`938c3e2e3abc80ddc95c1db948ac78a8807c0674746ed5d4e28204df0d88af1e`、manifest SHA`35ce9ed187929d4ee036b4145e341e4809acfc4e41e1cc12c4b52fa27522ed49`一致；TRX SHA为`551d6602fb776c929d17dd39a597831a4380811c41a75a2836b515a054cf83fd`、`64874a32041e0bdffd06ee578369dd12ac7e04cb0b75f6322e28b4e37a1d1ce0`。目录167条canonical SHA`cae78347ab7953175ad09a7203636de0b4b37bbc38b86bfe839df09cccf1fa5b`合同通过。证据校验副本在`backups/fda5203-fit-box-20261129/evidence/`，两轮实际构建bin/obj仅回收，消费者无新构建。PdfPig-v59，其他版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。5205其他URI和5210/5215既有修复不重开；下一5217独立页面链接FitR/FitB非继承缩放红测。
+
 **FDA5200/5202共享前置：FitR/FitB系列页面链接目标（两条仍Partial，主代理限定只读自审及终态核对通过）。** 5117已提交`5d3fe0f`。依据本轮已核Adobe表8.2/8.50，在独立完整页树、唯一间接批注归属、有效矩形、页面owner和Filespec门槛内新增FitB/FitBH/FitBV及正面积FitR文件/页目标。所有新增参数经过原预算/取消Resolve，null/退化/反向FitR未知；不借书签身份，不改变5203/5217动作及缩放范围。
 
 red八项全败，解析/源及目标页树前提通过后预期Fail实际NE；candidate **194/194**（5200新增43），同构建targets **244/244**（5202为125含新增14、5201为61、5215为58）、semantics **280/280**（5203为128、5217为152）、pipeline **52/52**（PdfPig17、PDF管线23、交付12），最终九类 **770/770、0失败/跳过**。覆盖参数/null/矩形、页面/批注/Filespec身份、历史/字面路径/损坏与缺失分离、双观察顺序及目标页树、额度/取消。坏页父引用仍按底层解析失败处理，不放宽前提。主代理限定只读自审通过，无子代理。
