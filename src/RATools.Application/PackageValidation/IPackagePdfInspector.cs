@@ -37,7 +37,7 @@ public sealed record PdfHyperlinkActionCount(string ObjectPath, int PageNumber, 
 public enum PdfExternalHyperlinkKind { Unknown, Web, Email }
 public sealed record PdfExternalHyperlink(string ObjectPath, int PageNumber, PdfExternalHyperlinkKind Kind);
 public sealed record PdfInactiveHyperlink(string ObjectPath, int PageNumber);
-public enum PdfHyperlinkZoomKind { Unknown, FitPage, FixedFactor }
+public enum PdfHyperlinkZoomKind { Unknown, FitPage, FixedFactor, FitWidth, FitHeight }
 public sealed record PdfHyperlinkZoom(string ObjectPath, int PageNumber, PdfHyperlinkZoomKind Kind);
 
 public sealed class PackagePdfFacts

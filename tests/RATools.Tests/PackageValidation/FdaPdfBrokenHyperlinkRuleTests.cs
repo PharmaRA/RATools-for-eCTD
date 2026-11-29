@@ -32,7 +32,8 @@ public sealed class FdaPdfBrokenHyperlinkRuleTests
         Assert.Equal("0001/missing.pdf", Assert.Single(check.Findings).Actual);
         Assert.Equal(0, Assert.Single(facts.HyperlinkFiles).ZeroBasedPageIndex);
         Assert.Empty(facts.MultipleHyperlinkActions);
-        Assert.Empty(facts.NonInheritingHyperlinkZooms);
+        Assert.Equal(destination.Contains("/FitH", StringComparison.Ordinal) ? PdfHyperlinkZoomKind.FitWidth : PdfHyperlinkZoomKind.FitHeight,
+            Assert.Single(facts.NonInheritingHyperlinkZooms).Kind);
     }
 
     [Theory]

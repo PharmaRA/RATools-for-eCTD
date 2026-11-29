@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5217第四轮：FitH/FitV页面链接非继承缩放（仍Partial，主代理限定只读自审及终态核对通过）。** 5203已提交`ab37bfa`。依据本轮已实际核对的Adobe PDF Reference 1.7表8.2第582–583页及表8.50第655页，追加FitWidth/FitHeight超链接事实，原枚举值保持。FitH/FitV要求完整三项目的地、非负整数远程页号、有限数值/null坐标；null只保留位置，不保留缩放。完整页树/批注身份、Filespec、冻结路径唯一性、捕获及来源/日期门槛保持，不借书签或打开动作身份。
+
+red六项全败，真实解析/完整页树前提通过后漏报NE；candidate五类 **343/343**（5217为152含新增48、书签缩放139、PdfPig17、PDF管线23、交付12），consumers同构建三类 **390/390**（5200为151、5202为111、5203为128），合计八类 **733/733、0失败/跳过**，不是全仓测试。覆盖数值/null、Filespec、错误参数/页号/动作/范围、日期、额度/取消、捕获/完整页数及新类别冲突隔离；5200与5117中旧超链接缩放未知断言随本项更新，文件和书签判断不变。主代理限定只读自审通过，无子代理。
+
+实际入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，`-QualifiedGuard C:/Repositories/RATools-for-eCTD/.artifacts/local-check/remaining107-qualification-20261121-v3`；第一组`-Evidence C:/Repositories/RATools-for-eCTD/.artifacts/local-check/fda5217-fit-axis-candidate-20261129`，第二组`-Evidence C:/Repositories/RATools-for-eCTD/.artifacts/local-check/fda5217-fit-axis-consumers-20261129 -BuildFrom C:/Repositories/RATools-for-eCTD/.artifacts/local-check/fda5217-fit-axis-candidate-20261129/build`，各组完整`-Filter`保留于summary.json。Api/DatabaseMigrator/Tests三Build及build/test退出0，第二组test退出0；构建26/26、两组测试各5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。10交付/直接依赖输入SHA绑定，两组程序集SHA`099b64a59dad8fd1922eb5cbfe87912a293ee212dbade6f2988f18d39676f138`和manifest SHA`ff79dc12e00d93f8d5c48195592085edf86fd74ed8bf825db6d5e3cabfb02f56`一致；TRX SHA分别`fe755b9af4ec4a75456707de8be7eab6ecf29778784039ce416adebdd79fc336`、`5d8439b8dbb83ddbd3e94dee4b2443685b73d62d9e5cc363b01ce107dedc06d8`。目录167条canonical SHA`c57af26dc6112093d4dd361637346a8674bb5381390588db0c74fec9ba2476fe`独立合同通过。证据及校验副本在`.artifacts/local-check/fda5217-fit-axis-*-20261129`和`backups/fda5217-fit-axis-20261129/evidence/`；红测/候选bin/obj仅回收，consumer无新构建。PDF-validator-v56、PdfPig-v53；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+本轮固定队列已推进至5217，已有红测证实且有依据的增量逐项闭合；不把“走完本轮顺序”写成“80项完整覆盖”。正式模型/业务适用性、历史申报见证、实际表单身份及尚未资格PDF语义继续逐项留队；1500韩文计数来源未取得、1789恢复误报候选已撤回等记录保留，不重做已完成修复或强行改判。
+
 **FDA5203第四轮：FitH/FitV完整页面链接动作链（仍Partial，主代理限定只读自审及终态核对通过）。** 5200共享目标事实已提交`9d9e5e8`。仅在页面Link独立身份门槛后的调用显式开启allowAxisFit，复用已资格的动作链语法和完整遍历算法；共享读取器默认开关不变，书签/页面身份分开，不扩展5217缩放策略。依据仍为本轮实际核对的Adobe表8.2/8.43/8.50。
 
 red五项全败，真实解析/完整页树前提通过后动作计数漏报NE；candidate五类 **304/304、0失败/跳过**（超链接多动作128含新增31、书签多动作124、PdfPig17、PDF管线23、交付12）。覆盖字典/数组/嵌套/间接/三动作、错误尾部、空/循环/冲突、隐藏/书签/打开动作范围、finding额度、取消及Partial报告；书签测试中的页面链接旧未知对照随本项支持改为独立5203 finding，不借作书签finding。主代理限定只读自审通过，无子代理，candidate即最终证据。
