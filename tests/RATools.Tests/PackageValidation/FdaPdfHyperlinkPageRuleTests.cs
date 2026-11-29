@@ -14,6 +14,40 @@ public sealed class FdaPdfHyperlinkPageRuleTests
     private const string RuleId = "FDA47-5202";
 
     [Theory]
+    [InlineData("[1 /FitH null]", false, false)]
+    [InlineData("[1 /FitV 0]", true, false)]
+    [InlineData("[1 /FitV null]", false, true)]
+    [InlineData("[1 /FitH -10]", true, true)]
+    public async Task AxisFitRemotePageNeedsIndependentCompleteTarget(string destination, bool targetFirst, bool history)
+    {
+        var fixture = await Fixture(destination, "valid", targetFirst, history);
+        var result = await Run(fixture);
+        var source = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Source).Facts!;
+        var target = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Target).Facts!;
+        Assert.Null(source.Basics.ParseError); Assert.Equal(1, source.QualifiedPageCount);
+        Assert.Null(target.Basics.ParseError); Assert.Equal(1, target.QualifiedPageCount);
+        Assert.Equal(1, Assert.Single(source.HyperlinkFiles).ZeroBasedPageIndex);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status); Assert.Single(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitH null]", "valid")]
+    [InlineData("[1 /FitV 0]", "missing")]
+    [InlineData("[1 /FitH null]", "unselected-history")]
+    [InlineData("[1 /FitV null]", "broken")]
+    [InlineData("[1 /FitH 0]", "count-mismatch")]
+    [InlineData("[1 /FitV 0]", "wrong-parent")]
+    [InlineData("[-1 /FitH null]", "valid")]
+    [InlineData("[1.5 /FitV 0]", "valid")]
+    public async Task AxisFitUnknownTargetDoesNotProveMissingPage(string destination, string scenario)
+    {
+        var result = await Run(await Fixture(destination, scenario));
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
     [InlineData("[1 /XYZ null null null]", false, false)]
     [InlineData("[1 /XYZ 0 100 0]", true, false)]
     [InlineData("[1 /XYZ null null 1.25]", false, true)]

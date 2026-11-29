@@ -79,6 +79,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                             if (array.Length < 2 || Resolve(array.Data[0]) is not NumericToken { HasDecimalPlaces: false } targetPage || targetPage.Long < 0) continue;
                             var mode = Name(array.Data[1]);
                             if (mode == "Fit" && array.Length == 2) pageTarget = targetPage.Long;
+                            else if (mode is "FitH" or "FitV" && array.Length == 3 && Coordinate(array.Data[2])) pageTarget = targetPage.Long;
                             else if (mode != "XYZ" || array.Length != 5 || !Coordinate(array.Data[2]) || !Coordinate(array.Data[3]) ||
                                 Resolve(array.Data[4]) is not NullToken &&
                                 (Resolve(array.Data[4]) is not NumericToken factor || !double.IsFinite(factor.Double) || factor.Double < 0)) continue;

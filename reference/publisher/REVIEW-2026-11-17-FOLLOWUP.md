@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5200共享目标事实：FitH/FitV页面Link目的地（5200/5202仍Partial，主代理限定只读自审及终态核对通过）。** 5117已提交`59c2a0c`。依据已核Adobe表8.2/8.50，在既有完整页树、唯一间接批注归属、有效矩形、页面owner和Filespec门槛内接入三项FitH/FitV目标数组，非负整数页号及有限数值/null坐标；不借书签身份。5201损坏、5202页码、5215绝对路径仍要求各自证据，动作链和缩放读取未改。
+
+red四项全败，真实解析/页树前提通过后漏报NE；candidate **321/322** 唯一失败为新wrong-page-parent对照错误要求解析成功，实际底层已拒绝坏页父引用。仅修测试为ParseError非空、无文件目标且5200未知，不放宽生产门槛。candidate2六类 **322/322**（5200为151含新增43、5201为61、5215为58、PdfPig17、PDF管线23、交付12），consumers同构建三类 **312/312**（5202为111含新增12、5203为97、5217为104），共九类 **634/634、0失败/跳过**。覆盖参数、批注/页身份、Filespec、历史清单、字面路径、损坏/缺失分离、页树、额度及取消；主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`；Evidence为`.artifacts/local-check/fda5200-fit-axis-candidate2-20261129`和`fda5200-fit-axis-consumers-20261129`，第二组显式BuildFrom复用candidate2/build，QualifiedGuard=`remaining107-qualification-20261121-v3`，Filter见各自summary.json。三Build及两个test退出0；构建26/26、两组测试各5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。7交付/直接依赖输入SHA绑定，两组程序集SHA`a9985e4d3a68bbfefb6bdb287a4418f63db455094a58141991c3c5dd2f619bca`和manifest SHA`e7e58875833794f00fe10d482c211d3211e3237338a5a4e988737a9ebcc30fe4`一致；TRX SHA分别`91ec7331d447b37c9ae51c86fa30cc4895ae29116fdbf2a3a1b6eb4876a120bb`、`16976652f43d4c89f55886c340ddbbb2b9570e8dddf1cc65ac5bee8a2865820f`。目录167条canonical SHA`318701243971a74eef4764ac098b3301dbe561f284b48537f937ec287ae71659`独立合同通过。证据及副本在`.artifacts/local-check/fda5200-fit-axis-*-20261129`和`backups/fda5200-fit-axis-20261129/evidence/`；红测、candidate、candidate2三轮构建bin/obj仅回收，consumers无新构建。PdfPig-v51，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。下一5203独立动作链红测，5217缩放资格不随目标事实自动扩大。
+
 **FDA5117第四轮：FitH/FitV非继承书签缩放（仍Partial，主代理限定只读自审及终态核对通过）。** 5103已提交`97ce720`。沿用本轮已核Adobe表8.2/8.50，追加FitWidth/FitHeight书签枚举值，原值保持；ReadZoom要求完整三项目的地及有限数值/null坐标，null只保留位置。原完整大纲、Filespec、重复路径、来源/日期和预算门槛保持，超链接缩放枚举/读取器不改。
 
 red六项全败，真实解析/书签前提通过后漏报NE；candidate五类 **295/295**（5117为139含新增41、超链接缩放104、PdfPig17、PDF管线23、交付12），consumers同构建三类 **378/378**（5100为149、5102为105、5103为124）。合计八类 **673/673、0失败/跳过**，不是全仓测试。覆盖数值/null、Filespec、错误参数/页号/动作/范围、日期、额度、取消及新类别冲突隔离；原FitH未知对照改为缺参数，5100两处旧“无缩放”断言随本项支持更新，文件目标判断不变。主代理限定只读自审通过，无子代理。

@@ -18,6 +18,113 @@ public sealed class FdaPdfBrokenHyperlinkRuleTests
     private const string RuleId = "FDA47-5200";
 
     [Theory]
+    [InlineData("[0 /FitH 0]")]
+    [InlineData("[0 /FitH null]")]
+    [InlineData("[0 /FitV -10]")]
+    [InlineData("[0 /FitV null]")]
+    public async Task QualifiedAxisFitPageLinkRetainsMissingFileIdentity(string destination)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", destination: destination)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("0001/missing.pdf", Assert.Single(check.Findings).Actual);
+        Assert.Equal(0, Assert.Single(facts.HyperlinkFiles).ZeroBasedPageIndex);
+        Assert.Empty(facts.MultipleHyperlinkActions);
+        Assert.Empty(facts.NonInheritingHyperlinkZooms);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitH]")]
+    [InlineData("[0 /FitV]")]
+    [InlineData("[0 /FitH 0 1]")]
+    [InlineData("[0 /FitV null 1]")]
+    [InlineData("[0 /FitH (0)]")]
+    [InlineData("[0 /FitV false]")]
+    [InlineData("[0 /FitH /zero]")]
+    [InlineData("[0 /FitV []]")]
+    [InlineData("[-1 /FitH null]")]
+    [InlineData("[0.5 /FitV 0]")]
+    [InlineData("[3 0 R /FitH null]")]
+    [InlineData("[0 /FitV 99 0 R]")]
+    public async Task InvalidAxisFitDoesNotPublishPageLinkTarget(string destination)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", destination: destination)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Empty(facts.HyperlinkFiles);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("../0000/missing.pdf", false, null, CheckStatus.NotEvaluated)]
+    [InlineData("../0000/missing.pdf", true, null, CheckStatus.Fail)]
+    [InlineData("target.pdf", false, "target.pdf", CheckStatus.NotEvaluated)]
+    [InlineData("../0000/target.pdf", true, "target.pdf", CheckStatus.NotEvaluated)]
+    [InlineData("target%2Epdf", false, "target.pdf", CheckStatus.Fail)]
+    [InlineData("target%2Epdf", false, "target%2Epdf", CheckStatus.NotEvaluated)]
+    [InlineData("target.pdf#page=1", false, "target.pdf", CheckStatus.Fail)]
+    [InlineData("../0002/missing.pdf", false, null, CheckStatus.NotEvaluated)]
+    [InlineData("../../outside.pdf", false, null, CheckStatus.NotEvaluated)]
+    [InlineData("/missing.pdf", false, null, CheckStatus.NotEvaluated)]
+    public async Task AxisFitFileTargetKeepsSelectedInventoryAndLiteralPaths(string target, bool history, string? existing, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(Build(target, destination: "[0 /FitH null]"), history, existing));
+        var facts = Assert.Single(result.Documents, item => item.LogicalPath == "0001/report.pdf").Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Equal(0, Assert.Single(facts.HyperlinkFiles).ZeroBasedPageIndex);
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(target is "target.pdf" or "../0000/target.pdf" ? CheckStatus.Fail : CheckStatus.NotEvaluated,
+            Assert.Single(result.Checks, item => item.RuleId == "FDA47-5201").Status);
+        Assert.Equal(target == "/missing.pdf" ? CheckStatus.Fail : CheckStatus.NotEvaluated,
+            Assert.Single(result.Checks, item => item.RuleId == "FDA47-5215").Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5202").Status);
+    }
+
+    [Theory]
+    [InlineData("link", CheckStatus.Fail)]
+    [InlineData("owner", CheckStatus.Fail)]
+    [InlineData("filespec", CheckStatus.Fail)]
+    [InlineData("bookmark", CheckStatus.NotEvaluated)]
+    [InlineData("open-action", CheckStatus.NotEvaluated)]
+    [InlineData("uri", CheckStatus.NotEvaluated)]
+    [InlineData("text-annotation", CheckStatus.NotEvaluated)]
+    [InlineData("wrong-owner", CheckStatus.NotEvaluated)]
+    [InlineData("conflict", CheckStatus.NotEvaluated)]
+    [InlineData("next", CheckStatus.NotEvaluated)]
+    [InlineData("conflict-uf", CheckStatus.NotEvaluated)]
+    [InlineData("unknown-filesystem", CheckStatus.NotEvaluated)]
+    [InlineData("hidden", CheckStatus.NotEvaluated)]
+    [InlineData("zero-rect", CheckStatus.NotEvaluated)]
+    [InlineData("wrong-page-parent", CheckStatus.NotEvaluated)]
+    public async Task AxisFitDoesNotBypassPageAndAnnotationIdentity(string scenario, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", scenario, "[0 /FitV 0]")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        if (scenario == "wrong-page-parent") { Assert.NotNull(facts.Basics.ParseError); Assert.Empty(facts.HyperlinkFiles); }
+        else Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task AxisFitTargetHonorsAllowanceAndCancelledProgress(int remaining, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("missing.pdf", destination: "[0 /FitH null]"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfBrokenHyperlinkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(expected, run.Finish(true)!.Status); Assert.Equal(remaining, run.FindingCount);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfBrokenHyperlinkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status); Assert.Single(retained.Findings);
+    }
+
+    [Theory]
     [InlineData("[0 /XYZ null null null]")]
     [InlineData("[0 /XYZ 0 100 0]")]
     [InlineData("[0 /XYZ null null 1.25]")]
