@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v53";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v54";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -208,15 +208,25 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                     if (page.ContainsKey(NameToken.Create("AA"))) return PdfOpeningZoomKind.Unknown;
                 }
                 // PDF Reference Table 8.2: direct XYZ zero/null retains zoom;
-                // Fit/FitH/FitV and a positive finite XYZ factor explicitly select it.
-                // Null in FitH/FitV retains position, not magnification (p. 583).
+                // Fit modes and a positive finite XYZ factor explicitly select it.
+                // Null in FitH/FitV/FitBH/FitBV retains position, not magnification;
+                // null FitR coordinates have unpredictable behavior (p. 583).
                 var kind = destination.Data[1] as NameToken;
                 if (kind?.Data == "Fit" && destination.Length == 2) return PdfOpeningZoomKind.FitPage;
+                if (kind?.Data == "FitB" && destination.Length == 2) return PdfOpeningZoomKind.FitBoundingBox;
                 if (destination.Length == 3 && Coordinate(destination.Data[2]))
                 {
                     if (kind?.Data == "FitH") return PdfOpeningZoomKind.FitWidth;
                     if (kind?.Data == "FitV") return PdfOpeningZoomKind.FitHeight;
+                    if (kind?.Data == "FitBH") return PdfOpeningZoomKind.FitBoundingWidth;
+                    if (kind?.Data == "FitBV") return PdfOpeningZoomKind.FitBoundingHeight;
                 }
+                if (kind?.Data == "FitR" && destination.Length == 6 &&
+                    destination.Data[2] is NumericToken left && double.IsFinite(left.Double) &&
+                    destination.Data[3] is NumericToken bottom && double.IsFinite(bottom.Double) &&
+                    destination.Data[4] is NumericToken right && double.IsFinite(right.Double) &&
+                    destination.Data[5] is NumericToken top && double.IsFinite(top.Double) &&
+                    right.Double > left.Double && top.Double > bottom.Double) return PdfOpeningZoomKind.FitRectangle;
                 if (kind?.Data == "XYZ" && destination.Length == 5 && Coordinate(destination.Data[2]) && Coordinate(destination.Data[3]) &&
                     destination.Data[4] is NumericToken zoom && double.IsFinite(zoom.Double) && zoom.Double > 0)
                     return PdfOpeningZoomKind.FixedFactor;
