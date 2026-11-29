@@ -18,6 +18,123 @@ public sealed class FdaPdfBrokenBookmarkRuleTests
     private const string RuleId = "FDA47-5100";
 
     [Theory]
+    [InlineData("[0 /FitR -10 -20 100 200]")]
+    [InlineData("[0 /FitB]")]
+    [InlineData("[0 /FitBH null]")]
+    [InlineData("[0 /FitBV 10]")]
+    public async Task RemoteBoxFitRetainsMissingFileIdentity(string destination)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", destinationOverride: destination)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.True(facts.Basics.HasBookmarks);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("0001/missing.pdf", Assert.Single(check.Findings).Actual);
+        Assert.Equal(0L, Assert.Single(facts.BookmarkFiles).ZeroBasedPageIndex);
+        Assert.Empty(facts.MultipleBookmarkActions);
+        Assert.Empty(facts.NonInheritingBookmarkZooms);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitR null 0 100 100]")]
+    [InlineData("[0 /FitR 0 null 100 100]")]
+    [InlineData("[0 /FitR 0 0 null 100]")]
+    [InlineData("[0 /FitR 0 0 100 null]")]
+    [InlineData("[0 /FitR 0 0 0 100]")]
+    [InlineData("[0 /FitR 0 0 100 0]")]
+    [InlineData("[0 /FitR 100 0 0 100]")]
+    [InlineData("[0 /FitR 0 100 100 0]")]
+    [InlineData("[0 /FitR 0 0 100]")]
+    [InlineData("[0 /FitR 0 0 100 100 1]")]
+    [InlineData("[0 /FitR (0) 0 100 100]")]
+    [InlineData("[0 /FitB 0]")]
+    [InlineData("[0 /FitBH]")]
+    [InlineData("[0 /FitBV null 1]")]
+    [InlineData("[0 /FitBH (0)]")]
+    [InlineData("[0 /FitBV false]")]
+    [InlineData("[-1 /FitB]")]
+    [InlineData("[0.5 /FitR 0 0 100 100]")]
+    [InlineData("[3 0 R /FitBH null]")]
+    public async Task RemoteBoxFitRejectsMalformedDestination(string destination)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", destinationOverride: destination)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Empty(facts.BookmarkFiles);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("file-dictionary", CheckStatus.Fail)]
+    [InlineData("same-uf", CheckStatus.Fail)]
+    [InlineData("conflict-uf", CheckStatus.NotEvaluated)]
+    [InlineData("embedded", CheckStatus.NotEvaluated)]
+    [InlineData("url-filespec", CheckStatus.NotEvaluated)]
+    [InlineData("conflict-dest", CheckStatus.NotEvaluated)]
+    [InlineData("next-action", CheckStatus.NotEvaluated)]
+    [InlineData("bad-parent", CheckStatus.NotEvaluated)]
+    [InlineData("wrong-action-type", CheckStatus.NotEvaluated)]
+    [InlineData("page-link", CheckStatus.NotEvaluated)]
+    [InlineData("open-action", CheckStatus.NotEvaluated)]
+    public async Task RemoteBoxFitKeepsBookmarkAndFileSpecificationIdentity(string scenario, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(Build("/submission/missing.pdf", scenario, "[0 /FitBH null]")));
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5115").Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5117").Status);
+    }
+
+    [Theory]
+    [InlineData("../0000/missing.pdf", false, null, CheckStatus.NotEvaluated, CheckStatus.NotEvaluated)]
+    [InlineData("../0000/missing.pdf", true, null, CheckStatus.Fail, CheckStatus.NotEvaluated)]
+    [InlineData("target.pdf", false, "target.pdf", CheckStatus.NotEvaluated, CheckStatus.Fail)]
+    [InlineData("target%2Epdf", false, "target.pdf", CheckStatus.Fail, CheckStatus.NotEvaluated)]
+    public async Task RemoteBoxFitKeepsMissingCorruptAndLiteralTargetsSeparate(string target, bool history, string? existing,
+        CheckStatus missing, CheckStatus corrupt)
+    {
+        var result = await Run(await Fixture(Build(target, destinationOverride: "[0 /FitB]"), history, existing));
+        Assert.Equal(missing, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(corrupt, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5101").Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5102").Status);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task RemoteBoxFitKeepsFindingAllowanceAndCancellation(int remaining)
+    {
+        var fixture = await Fixture(Build("missing.pdf", destinationOverride: "[0 /FitR 0 0 100 100]"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfBrokenBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfBrokenBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Single(retained!.Findings);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitR 0 0 100 100]")]
+    [InlineData("[0 /FitB]")]
+    [InlineData("[0 /FitBH null]")]
+    [InlineData("[0 /FitBV null]")]
+    public void RemoteBoxFitReaderKeepsWorkBoundsAndCallbackCancellation(string destination)
+    {
+        using var stream = new MemoryStream(Build("missing.pdf", destinationOverride: destination));
+        using var document = PdfDocument.Open(stream, new ParsingOptions { UseLenientParsing = false });
+        IToken? Resolve(IToken? value) => value is IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data)?.Data : value;
+        var catalog = document.Structure.Catalog.CatalogDictionary;
+        Assert.Single(new PdfPigPackageBookmarkReader(Resolve, new() { MaxPdfObjects = 200 }, CancellationToken.None).Read(catalog));
+        Assert.Empty(new PdfPigPackageBookmarkReader(Resolve, new() { MaxPdfObjects = 1 }, CancellationToken.None).Read(catalog));
+        using var cancellation = new CancellationTokenSource();
+        IToken? Cancel(IToken? value) { var result = Resolve(value); if (value is NumericToken) cancellation.Cancel(); return result; }
+        Assert.ThrowsAny<OperationCanceledException>(() => new PdfPigPackageBookmarkReader(Cancel, new(), cancellation.Token).Read(catalog));
+    }
+
+    [Theory]
     [InlineData("[0 /FitH 0]")]
     [InlineData("[0 /FitH null]")]
     [InlineData("[0 /FitV -10]")]

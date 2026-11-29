@@ -90,8 +90,9 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
         {
             if (array.Data.Count < 2 || Resolve(array.Data[0]) is not NumericToken { HasDecimalPlaces: false } page || page.Long < 0) return;
             var mode = Name(array.Data[1]);
-            if (mode == "Fit" && array.Length == 2) pageIndex = page.Long;
-            else if (mode is "FitH" or "FitV" && array.Length == 3 && Coordinate(array.Data[2])) pageIndex = page.Long;
+            if (mode is "Fit" or "FitB" && array.Length == 2) pageIndex = page.Long;
+            else if (mode is "FitH" or "FitV" or "FitBH" or "FitBV" && array.Length == 3 && Coordinate(array.Data[2])) pageIndex = page.Long;
+            else if (mode == "FitR" && array.Length == 6 && Rectangle(array)) pageIndex = page.Long;
             else if (mode == "XYZ" && array.Length == 5 && Coordinate(array.Data[2]) && Coordinate(array.Data[3]))
             {
                 var zoom = Resolve(array.Data[4]);
@@ -155,6 +156,17 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
         NumericToken number => double.IsFinite(number.Double),
         _ => false
     };
+
+    private bool Rectangle(ArrayToken destination)
+    {
+        // Table 8.2 leaves null FitR coordinates unpredictable. Qualify only
+        // finite positive-area rectangles; no normalization or coordinate repair.
+        return Resolve(destination.Data[2]) is NumericToken left && double.IsFinite(left.Double) &&
+            Resolve(destination.Data[3]) is NumericToken bottom && double.IsFinite(bottom.Double) &&
+            Resolve(destination.Data[4]) is NumericToken right && double.IsFinite(right.Double) &&
+            Resolve(destination.Data[5]) is NumericToken top && double.IsFinite(top.Double) &&
+            right.Double > left.Double && top.Double > bottom.Double;
+    }
 
     private void ReadExternal(DictionaryToken item, int number)
     {

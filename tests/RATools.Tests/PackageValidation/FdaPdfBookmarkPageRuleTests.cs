@@ -17,6 +17,44 @@ public sealed class FdaPdfBookmarkPageRuleTests
     private const string RuleId = "FDA47-5102";
 
     [Theory]
+    [InlineData("[1 /FitR 0 0 100 100]", false, false)]
+    [InlineData("[1 /FitB]", true, false)]
+    [InlineData("[1 /FitBH null]", false, true)]
+    [InlineData("[1 /FitBV -10]", true, true)]
+    public async Task BoxFitPageIndexUsesSeparatelyQualifiedTarget(string destination, bool targetFirst, bool history)
+    {
+        var fixture = await Fixture(destination, "valid", targetFirst, history);
+        var result = await Run(fixture);
+        var source = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Source).Facts!;
+        var target = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Target).Facts!;
+        Assert.Null(source.Basics.ParseError); Assert.Null(target.Basics.ParseError);
+        Assert.Equal(1, target.QualifiedPageCount);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Contains("zero-based-index=1", Assert.Single(check.Findings).Actual);
+        Assert.Equal(1L, Assert.Single(source.BookmarkFiles).ZeroBasedPageIndex);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitB]", "valid")]
+    [InlineData("[1 /FitR 0 0 100 100]", "missing")]
+    [InlineData("[1 /FitBH null]", "unselected-history")]
+    [InlineData("[1 /FitBV null]", "broken")]
+    [InlineData("[1 /FitB]", "count-mismatch")]
+    [InlineData("[1 /FitR 0 0 100 100]", "wrong-parent")]
+    [InlineData("[-1 /FitB]", "valid")]
+    [InlineData("[1.5 /FitBH null]", "valid")]
+    [InlineData("[1 /FitR null 0 100 100]", "valid")]
+    [InlineData("[1 /FitBV null]", "page-link")]
+    public async Task BoxFitDoesNotInferMissingPagesFromUnknownIdentity(string destination, string scenario)
+    {
+        var result = await Run(await Fixture(destination, scenario));
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
     [InlineData("[1 /FitH null]", false, false)]
     [InlineData("[1 /FitV 0]", true, false)]
     [InlineData("[1 /FitV null]", false, true)]
