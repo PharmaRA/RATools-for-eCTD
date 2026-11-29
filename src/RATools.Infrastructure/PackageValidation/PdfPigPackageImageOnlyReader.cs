@@ -60,7 +60,7 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
                             break;
                         case "Do":
                             if (operands.Count != 1 || operands[0] is not NameToken name ||
-                                Resolve(Get(objects, name.Data)) is not StreamToken image || !Image(image)) return PdfImageOnlyStatus.Unknown;
+                                Resolve(Get(objects, name.Data)) is not StreamToken image || !Image(image, resources)) return PdfImageOnlyStatus.Unknown;
                             images++;
                             break;
                         default: return PdfImageOnlyStatus.Unknown;
@@ -114,7 +114,7 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
         return joined;
     }
 
-    private bool Image(StreamToken stream)
+    private bool Image(StreamToken stream, DictionaryToken resources)
     {
         Tick(); var dictionary = stream.StreamDictionary;
         if (!PlainStream(stream) || HasAny(dictionary, "SMask", "Mask", "ImageMask", "Alternates", "OPI", "OC", "Metadata", "Decode") ||
@@ -123,7 +123,10 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
             Resolve(Get(dictionary, "Width")) is not NumericToken { HasDecimalPlaces: false } width || width.Long is < 1 or > 65535 ||
             Resolve(Get(dictionary, "Height")) is not NumericToken { HasDecimalPlaces: false } height || height.Long is < 1 or > 65535 ||
             Resolve(Get(dictionary, "BitsPerComponent")) is not NumericToken { HasDecimalPlaces: false, Long: 8 }) return false;
-        var components = (Resolve(Get(dictionary, "ColorSpace")) as NameToken)?.Data switch { "DeviceGray" => 1, "DeviceRGB" => 3, _ => 0 };
+        // PDF Reference 1.7 pp. 243, 336-337: eight-bit CMYK samples have
+        // four interleaved bytes. Resource color-space remapping remains unqualified.
+        var components = (Resolve(Get(dictionary, "ColorSpace")) as NameToken)?.Data switch
+        { "DeviceGray" => 1, "DeviceRGB" => 3, "DeviceCMYK" when !HasAny(resources, "ColorSpace") => 4, _ => 0 };
         return components > 0 && width.Long * height.Long * components == stream.Data.Length;
     }
 

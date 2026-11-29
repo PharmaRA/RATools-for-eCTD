@@ -16,6 +16,179 @@ public sealed class FdaPdfImageOnlyRuleTests
     private const string RuleId = "FDA47-5057";
 
     [Theory]
+    [InlineData("image")]
+    [InlineData("two-images")]
+    [InlineData("two-pages")]
+    [InlineData("array")]
+    public async Task CompleteUnfilteredCmykImagesCanEstablishImageOnly(string scenario)
+    {
+        var bytes = Build(scenario, imageData: "abcd", colorSpace: "/DeviceCMYK",
+            contentParts: scenario == "array" ? ["q\n", "/Im1 Do\n", "Q\n"] : null);
+        var result = await Run(await Fixture(bytes));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.False(facts.Basics.HasSearchableText);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal(PdfImageOnlyStatus.QualifiedImageOnly, facts.ImageOnly);
+        Assert.Single(check.Findings);
+    }
+
+    [Theory]
+    [InlineData(1, 1, 4, 8, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(2, 1, 8, 8, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(1, 2, 8, 8, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(2, 2, 16, 8, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(1, 1, 3, 8, PdfImageOnlyStatus.Unknown)]
+    [InlineData(1, 1, 5, 8, PdfImageOnlyStatus.Unknown)]
+    [InlineData(2, 2, 15, 8, PdfImageOnlyStatus.Unknown)]
+    [InlineData(2, 2, 17, 8, PdfImageOnlyStatus.Unknown)]
+    [InlineData(1, 1, 2, 4, PdfImageOnlyStatus.Unknown)]
+    [InlineData(1, 1, 8, 16, PdfImageOnlyStatus.Unknown)]
+    public void CmykSamplesRequireExactEightBitFourComponentLayout(int width, int height, int length, int bits, PdfImageOnlyStatus expected)
+    {
+        using var stream = new MemoryStream(Build("image", imageData: new string('x', length), colorSpace: "/DeviceCMYK",
+            width: width, height: height, bits: bits));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(expected, facts.ImageOnly);
+    }
+
+    [Theory]
+    [InlineData("ocr")]
+    [InlineData("empty-text")]
+    [InlineData("blank")]
+    [InlineData("vector")]
+    [InlineData("filtered")]
+    [InlineData("nested")]
+    [InlineData("annotation")]
+    [InlineData("form")]
+    [InlineData("structure")]
+    [InlineData("unknown-op")]
+    [InlineData("image-and-blank")]
+    [InlineData("image-and-text")]
+    public async Task CmykDoesNotBypassCompleteContentQualification(string scenario)
+    {
+        var result = await Run(await Fixture(Build(scenario, imageData: "abcd", colorSpace: "/DeviceCMYK")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("/ColorSpace << >>")]
+    [InlineData("/ColorSpace << /DefaultCMYK /DeviceCMYK >>")]
+    [InlineData("/ColorSpace null")]
+    public void CmykResourceColorSpacesRemainUnqualified(string resourceEntries)
+    {
+        using var stream = new MemoryStream(Build("image", imageData: "abcd", colorSpace: "/DeviceCMYK", resourceEntries: resourceEntries));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+    }
+
+    [Theory]
+    [InlineData("/Decode [0 1 0 1 0 1 0 1]")]
+    [InlineData("/ImageMask false")]
+    [InlineData("/Mask [0 0 0 0 0 0 0 0]")]
+    [InlineData("/Metadata null")]
+    public void CmykImageModifiersRemainUnqualified(string imageEntries)
+    {
+        using var stream = new MemoryStream(Build("image", imageData: "abcd", colorSpace: "/DeviceCMYK", imageEntries: imageEntries));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+    }
+
+    [Theory]
+    [InlineData("2016-09-20", CheckStatus.NotEvaluated)]
+    [InlineData("2016-09-21", CheckStatus.Fail)]
+    [InlineData(null, CheckStatus.NotEvaluated)]
+    public async Task CmykKeepsPolicyDateAndPartialReport(string? date, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("image", imageData: "abcd", colorSpace: "/DeviceCMYK"), date);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData("2b390199bebb1b7cde65926d027120ae576ca304f2628950cc51d2c9e4a3ab8c")]
+    [InlineData("113faa128d34ca5c2b99184da2cf4da2e4359403204289892720c1f73afcae2a")]
+    public async Task CmykRequiresBothArchivedSources(string hash)
+    {
+        var fixture = await Fixture(Build("image", imageData: "abcd", colorSpace: "/DeviceCMYK"), missingHash: hash);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single((await Run(fixture)).Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task CmykKeepsFindingAllowanceAndCancelledProgress(int remaining)
+    {
+        var fixture = await Fixture(Build("image", imageData: "abcd", colorSpace: "/DeviceCMYK"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfImageOnlyRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        Assert.Equal(remaining, run.FindingCount);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfImageOnlyRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        var wrongHash = new FdaPdfImageOnlyRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        wrongHash.Observe(document with { CapturedSha256 = new string('0', 64) }, 1);
+        Assert.Equal(CheckStatus.NotEvaluated, wrongHash.Finish(false)!.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CmykReaderRetainsWorkAndCancellationBoundaries(bool cancel)
+    {
+        using var stream = new MemoryStream(Build("image", imageData: "abcd", colorSpace: "/DeviceCMYK"));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigPackageImageOnlyReader(document, value =>
+        {
+            if (cancel) cancellation.Cancel();
+            return value is UglyToad.PdfPig.Tokens.IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data).Data : value;
+        }, new() { MaxPdfObjects = cancel ? 500000 : 1 }, cancellation.Token);
+        if (cancel) Assert.ThrowsAny<OperationCanceledException>(() => reader.Read());
+        else Assert.Equal(PdfImageOnlyStatus.Unknown, reader.Read());
+    }
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("boundary")]
+    [InlineData("filtered")]
+    public async Task CmykContentArraysKeepEveryMemberAndBoundary(string variant)
+    {
+        string[] parts = variant == "text" ? ["q /Im1 Do Q\n", "BT /F1 12 Tf (OCR) Tj ET\n"] :
+            variant == "boundary" ? ["q /Im1 Do Q ", "q /Im1 Do Q\n"] : ["q /Im1 Do Q\n", "q /Im1 Do Q\n"];
+        var result = await Run(await Fixture(Build("image", imageData: "abcd", colorSpace: "/DeviceCMYK",
+            contentParts: parts, filteredPart: variant == "filtered" ? 1 : -1)));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData(1048576, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(1048577, PdfImageOnlyStatus.Unknown)]
+    public void CmykContentByteAllowanceRemainsExact(int length, PdfImageOnlyStatus expected)
+    {
+        const string operations = "q /Im1 Do Q";
+        using var stream = new MemoryStream(Build("image", operations + new string(' ', length - operations.Length),
+            imageData: "abcd", colorSpace: "/DeviceCMYK"));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(expected, facts.ImageOnly);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ResolverReturningAfterCancellationCannotBecomeUnknown(bool wrongType)
@@ -487,7 +660,8 @@ public sealed class FdaPdfImageOnlyRuleTests
     }
 
     private static byte[] Build(string scenario, string? rawContent = null, string imageData = " ", string colorSpace = "/DeviceGray",
-        string[]? contentParts = null, int filteredPart = -1, string? contentsOverride = null)
+        string[]? contentParts = null, int filteredPart = -1, string? contentsOverride = null,
+        int width = 1, int height = 1, int bits = 8, string imageEntries = "", string resourceEntries = "")
     {
         const string image = "q 100 0 0 100 20 20 cm /Im1 Do Q";
         const string text = "BT /F1 12 Tf 3 Tr (OCR text) Tj ET";
@@ -500,14 +674,16 @@ public sealed class FdaPdfImageOnlyRuleTests
         });
         var secondPage = scenario is "two-pages" or "image-and-blank" or "image-and-text";
         var catalog = scenario switch { "form" => "/AcroForm << /Fields [] >>", "structure" => "/StructTreeRoot << /Type /StructTreeRoot >>", _ => "" };
-        const string resources = "/Resources << /XObject << /Im1 5 0 R /Fm1 7 0 R >> /Font << /F1 6 0 R >> >>";
+        var resources = "/Resources << /XObject << /Im1 5 0 R /Fm1 7 0 R >> /Font << /F1 6 0 R >> " + resourceEntries + " >>";
         var contents = contentsOverride ?? (contentParts is null ? "4 0 R" : "[" + string.Join(" ", contentParts.Select((_, index) => (index + 11).ToString(CultureInfo.InvariantCulture) + " 0 R")) + "]");
         var objects = new[] {
             "<< /Type /Catalog /Pages 2 0 R " + catalog + " >>",
             "<< /Type /Pages /Kids [3 0 R " + (secondPage ? "9 0 R" : "") + "] /Count " + (secondPage ? "2" : "1") + " >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " + resources + " /Contents " + contents + " " + (scenario == "annotation" ? "/Annots [8 0 R]" : "") + " >>",
             Stream(scenario == "filtered" ? Convert.ToHexString(Encoding.ASCII.GetBytes(content)) + ">" : content, scenario == "filtered" ? "/Filter /ASCIIHexDecode" : ""),
-            Stream(imageData, "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace " + colorSpace + " /BitsPerComponent 8"),
+            Stream(imageData, "/Type /XObject /Subtype /Image /Width " + width.ToString(CultureInfo.InvariantCulture) +
+                " /Height " + height.ToString(CultureInfo.InvariantCulture) + " /ColorSpace " + colorSpace +
+                " /BitsPerComponent " + bits.ToString(CultureInfo.InvariantCulture) + " " + imageEntries),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             Stream(image, "/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >>"),
             "<< /Type /Annot /Subtype /Text /Rect [0 0 100 100] /Contents (Annotation text) >>",
