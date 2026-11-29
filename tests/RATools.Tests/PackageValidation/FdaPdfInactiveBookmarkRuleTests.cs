@@ -15,6 +15,121 @@ public sealed class FdaPdfInactiveBookmarkRuleTests
     private const string RuleId = "FDA47-5110";
 
     [Theory]
+    [InlineData("duplicate-only")]
+    [InlineData("unique-first")]
+    [InlineData("unique-last")]
+    [InlineData("separated")]
+    public async Task DuplicateInactivePathsCannotAuthorizeOrHideUniqueFindings(string scenario)
+    {
+        var fixture = await Fixture(Build("inactive"));
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var paths = scenario switch
+        {
+            "duplicate-only" => new[] { "outline[1]", "outline[1]" },
+            "unique-first" => ["outline[2]", "outline[1]", "outline[1]"],
+            "unique-last" => ["outline[1]", "outline[1]", "outline[2]"],
+            _ => ["outline[1]", "outline[2]", "outline[1]"]
+        };
+        var facts = new PackagePdfFacts(new PdfInspectionResult("1.4", false, false, true, true, [], true, [], PageCount: 1),
+            [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            inactiveBookmarks: paths.Select(path => new PdfInactiveBookmark(path)).ToArray());
+        var run = new FdaPdfInactiveBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 10);
+        var check = run.Finish(false)!;
+        if (scenario == "duplicate-only")
+        {
+            Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+            Assert.Empty(check.Findings);
+        }
+        else
+        {
+            Assert.Equal(CheckStatus.Fail, check.Status);
+            Assert.Equal("outline[2]", Assert.Single(check.Findings).Location.FieldPath);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData("", false)]
+    [InlineData("", true)]
+    [InlineData(" ", false)]
+    [InlineData(" ", true)]
+    public async Task UnlocatedInactiveObservationsDoNotHideUniqueBookmark(string? path, bool knownFirst)
+    {
+        var fixture = await Fixture(Build("inactive"));
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var unknown = new PdfInactiveBookmark(path!); var known = new PdfInactiveBookmark("outline[2]");
+        var facts = new PackagePdfFacts(new PdfInspectionResult("1.4", false, false, true, true, [], true, [], PageCount: 1),
+            [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            inactiveBookmarks: knownFirst ? [known, unknown, unknown] : [unknown, unknown, known]);
+        var run = new FdaPdfInactiveBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 1);
+        Assert.Equal(known.ObjectPath, Assert.Single(run.Finish(false)!.Findings).Location.FieldPath);
+    }
+
+    [Theory]
+    [InlineData(3, CheckStatus.NotEvaluated)]
+    [InlineData(4, CheckStatus.NotEvaluated)]
+    [InlineData(5, CheckStatus.Fail)]
+    public async Task InactiveUniquenessScanCompletesBeforePublishing(int work, CheckStatus expected)
+    {
+        var pdf = Build("inactive");
+        var fileCount = new Capture(pdf, new()).Manifest.Files.Count;
+        var fixture = await Fixture(pdf, limits: new() { MaxPdfObjects = fileCount + work });
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var facts = new PackagePdfFacts(new PdfInspectionResult("1.4", false, false, true, true, [], true, [], PageCount: 1),
+            [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            inactiveBookmarks: [new("outline[2]"), new("outline[1]"), new("outline[1]")]);
+        var run = new FdaPdfInactiveBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 1);
+        var check = run.Finish(false)!;
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    [InlineData(false, 2)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    [InlineData(true, 2)]
+    public async Task DuplicatesDoNotConsumeIndependentFindingAllowance(bool knownFirst, int remaining)
+    {
+        var fixture = await Fixture(Build("inactive"));
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var duplicate = new PdfInactiveBookmark("outline[1]");
+        var first = new PdfInactiveBookmark("outline[2]"); var second = new PdfInactiveBookmark("outline[3]");
+        var facts = new PackagePdfFacts(new PdfInspectionResult("1.4", false, false, true, true, [], true, [], PageCount: 1),
+            [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            inactiveBookmarks: knownFirst ? [first, second, duplicate, duplicate] : [duplicate, duplicate, first, second]);
+        var run = new FdaPdfInactiveBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), remaining);
+        var check = run.Finish(true)!;
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        Assert.Equal(remaining, check.Findings.Count);
+        Assert.Equal(new[] { first.ObjectPath, second.ObjectPath }.Take(remaining), check.Findings.Select(item => item.Location.FieldPath));
+    }
+
+    [Fact]
+    public async Task CancellationRetainsOnlyIndependentInactiveFinding()
+    {
+        var fixture = await Fixture(Build("inactive"));
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var facts = new PackagePdfFacts(new PdfInspectionResult("1.4", false, false, true, true, [], true, [], PageCount: 1),
+            [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            inactiveBookmarks: [new("outline[1]"), new("outline[1]"), new("outline[2]"), new("outline[3]")]);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var run = new FdaPdfInactiveBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => run.Observe(new(file.LogicalPath, facts, file.Sha256), 2));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        Assert.Equal("outline[2]", Assert.Single(retained.Findings).Location.FieldPath);
+        Assert.Single(run.Finish(true)!.Findings);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void SupplementalReadFailureCannotConsumeCancellation(bool io)

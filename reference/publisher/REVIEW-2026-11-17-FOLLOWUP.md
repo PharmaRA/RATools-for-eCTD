@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5110第四轮：冻结不活动书签路径唯一性（仍Partial，主代理限定只读自审及终态核对通过）。** 5055已提交`3fee0e7`。先完整有界统计路径，再发布唯一且非空定位的书签；重复观察不授权finding，也不占用其他独立书签的finding额度。未改Count零值、动作/子节点缺失语义或共享书签读取器。
+
+red四项全部失败，重复单独观察误Fail，与唯一书签混合的三个顺序均错误发布三条finding；candidate六类 **290/290、0失败/跳过**（不活动书签90含新增20、外部书签94、非相对书签54、PdfPig17、PDF管线23、交付12）。覆盖null/空/空白定位、完整扫描前不得发布、构造器文件计数后工作3/4/5边界、零/一/二条额度和取消后仅保留唯一finding快照。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda5110-inactive-conflict-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。9交付/直接依赖输入SHA绑定；manifest SHA`c693371a08469bda83b144be6900a7f70dd7ddedbeaf8422ddb564aeb474f48c`、TRX SHA`b8d4309ee216dc6d643d207950dcea04378632097983a5fd60b71c669b241a1a`；目录167条canonical SHA`5cfb990d0d836d5c34b206e7c5fc3e15047ce17a265d8fe2f6ee030009b44500`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda5110-inactive-conflict-*-20261129`和`backups/fda5110-inactive-conflict-20261129/evidence/`，bin/obj仅回收。PDF-validator-v53，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+固定队列末段5115–5217既有冲突保护不重开；其他动作/编码、历史、命名目标及指导文件资格仍缺。当前直接依赖`PdfPigPackageBookmarkReader.Resolve`只在回调前查取消，回调取消后返回null/错误类型可能直接返回未知；尚未红测，下一独立复现再决定修复，不混入本项通过结论。
+
 **FDA5055第四轮：冲突批注与独立唯一观察（仍Partial，主代理限定只读自审及终态核对通过）。** 5045已提交`6bd9f4e`，5050密码与实际表单身份依赖保留。规则先完整有界统计非空批注路径，再逐项排除重复/冲突及无定位观察，保留另一唯一markup；仍每份物理PDF最多一条finding。未改1.15例外、原始owner属性/定位、页码和批注分类资格。
 
 red四项全部失败，重复同值或冲突类型/页码在两种观察顺序下均遮蔽独立唯一markup；candidate六类 **303/303、0失败/跳过**（批注149含新增15、内容处理52、区域50、PdfPig17、PDF管线23、交付12）。页码单独冲突、null/空/空白路径、工作额度3/4/5精确边界和零finding额度均覆盖。主代理限定只读自审通过，无子代理，candidate即最终证据。
