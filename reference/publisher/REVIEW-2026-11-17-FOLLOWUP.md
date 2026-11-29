@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5217第五轮：FitR/FitB系列页面链接非继承缩放（仍Partial，主代理限定只读自审及终态核对通过）。** 5203已提交`2ceae2a`。依据本轮已核Adobe表8.2/8.50，追加四种页面链接缩放枚举并同步读取/发布过滤/规则消费，复用FitR正面积参数检查；原枚举值、完整页树/批注归属/Filespec/冻结路径唯一性及捕获/来源/日期门槛不变。null轴坐标仅保留位置，null/退化/反向FitR保留未知。
+
+red六项全败，真实解析/完整页树前提通过后预期Fail实际NE；candidate **203/203**（5217新增51），同构建files **194/194**、navigation **290/290**（5202为125、5203为165）、consumers **237/237**（5117为185、PdfPig17、PDF管线23、交付12），最终八类 **924/924、0失败/跳过**，非全仓测试。覆盖参数/null/矩形/范围拒绝、Filespec、日期、额度/取消、新类别/页归属冲突及独立链接保留、捕获/页数/owner冻结事实。5200两处旧“无缩放”对照和5117页面链接范围对照随支持更新，文件/书签结论不变。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，QualifiedGuard=`remaining107-qualification-20261121-v3`；Evidence=`.artifacts/local-check/fda5217-fit-box-{red,candidate,files,navigation,consumers}-20261129`，后三组显式BuildFrom=`fda5217-fit-box-candidate-20261129/build`，精确Filter见各summary.json。红测build0/test1；候选三Build及四组test退出0。构建26/26、各测试5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。十交付输入SHA绑定；四组程序集SHA`0567db2a43ccd4c5ea00ed1b7ff6879785e6d7cbb0c6376cb6157eaf9c3f60a7`、manifest SHA`5d287c5d34a823c57f254abb27215f4e642eaeffb13babba1ac39d23d05dc6bc`一致。四组TRX SHA依次`467950afd302d5032ffd5225dc4cc0bcb608dfd6c533ae4ed6fcc94d95401d58`、`db40e42f7e5165dd52ac86592ba1ac80dc1c5554d9da9890ce34a1fb0bfd6e26`、`c0d6652a28123e2b2aba8174dc5e68657c73eafb50043732a70faefe0716a872`、`d5502e1e478be6de16c7fdbc9b1cd4a11df5c8890912260185e3f00d8e5cc63e`。目录167条canonical SHA`60bcbde6f26d28ece7bd837100deea02b54de02250d236802f778489d887917c`合同通过。证据校验副本在`backups/fda5217-fit-box-20261129/evidence/`，两轮实际构建bin/obj仅回收，三复用组无新构建。PDF-validator-v59、PdfPig-v60，file-v141不变；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+本轮按固定顺序推进至5217，完成1500预组合韩文和七项FitR/FitB增量，均按红测/修复/定向回归/主代理只读自审/台账/单独提交闭合。1500区域筛选拼写纠错补跑、5045初次600秒超时及同构建拆分恢复、官方PDF直连停滞后代理读取均如实保留。剩余正式模型/业务适用性、历史申报见证、实际表单身份、其他PDF动作/目标/编码/历史范围等依赖继续留队；本轮已覆盖模式不重复修复，不以队列走到末项或局部回归通过宣称80项完整覆盖。
+
 **FDA5203第五轮：FitR/FitB系列完整页面链接动作链（仍Partial，主代理限定只读自审及终态核对通过）。** 5200/5202已提交`e552872`。仅在完整页面Link/批注身份门槛后的调用开启allowBoxFit，复用已验证的完整动作链算法及本轮已核Adobe表8.2/8.43/8.50；共享开关默认关闭，书签与页面身份分别成立，5217缩放策略不变。
 
 red五项全败，真实解析/完整页树前提通过后预期Fail实际NE；candidate **165/165**（5203新增37），同构建consumers **220/220**（5103为168、PdfPig17、PDF管线23、交付12），最终五类 **385/385、0失败/跳过**。覆盖字典/数组/嵌套/间接/三动作、错误尾部/null/矩形、完整链/页面身份拒绝、额度/取消及Partial报告；5103测试的页面链接旧未知对照随新增支持更新，不借作书签finding。主代理限定只读自审通过，无子代理。

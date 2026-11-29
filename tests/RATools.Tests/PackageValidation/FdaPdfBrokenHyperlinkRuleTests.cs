@@ -32,7 +32,7 @@ public sealed class FdaPdfBrokenHyperlinkRuleTests
         Assert.Equal("0001/missing.pdf", Assert.Single(check.Findings).Actual);
         Assert.Equal(0, Assert.Single(facts.HyperlinkFiles).ZeroBasedPageIndex);
         Assert.Empty(facts.MultipleHyperlinkActions);
-        Assert.Empty(facts.NonInheritingHyperlinkZooms);
+        Assert.Single(facts.NonInheritingHyperlinkZooms);
     }
 
     [Theory]
@@ -86,7 +86,7 @@ public sealed class FdaPdfBrokenHyperlinkRuleTests
         if (scenario == "wrong-page-parent") { Assert.NotNull(facts.Basics.ParseError); Assert.Empty(facts.HyperlinkFiles); }
         else Assert.Null(facts.Basics.ParseError);
         Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
-        Assert.Empty(facts.NonInheritingHyperlinkZooms);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, facts.NonInheritingHyperlinkZooms.Count);
     }
 
     [Theory]

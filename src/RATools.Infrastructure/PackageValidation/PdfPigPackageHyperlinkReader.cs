@@ -68,7 +68,8 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         if (kind is PdfExternalHyperlinkKind.Web or PdfExternalHyperlinkKind.Email)
                             external.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A/URI", pageIndex + 1, kind)));
                         var zoom = ReadZoom(annotation);
-                        if (zoom is PdfHyperlinkZoomKind.FitPage or PdfHyperlinkZoomKind.FixedFactor or PdfHyperlinkZoomKind.FitWidth or PdfHyperlinkZoomKind.FitHeight)
+                        if (zoom is PdfHyperlinkZoomKind.FitPage or PdfHyperlinkZoomKind.FixedFactor or PdfHyperlinkZoomKind.FitWidth or PdfHyperlinkZoomKind.FitHeight or
+                            PdfHyperlinkZoomKind.FitRectangle or PdfHyperlinkZoomKind.FitBoundingBox or PdfHyperlinkZoomKind.FitBoundingWidth or PdfHyperlinkZoomKind.FitBoundingHeight)
                             zooms.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A/D", pageIndex + 1, zoom)));
                         if (Resolve(Get(annotation, "A")) is not DictionaryToken action || Name(Get(action, "S")) != "GoToR" ||
                             Has(action, "Next") || Has(action, "Type") && Name(Get(action, "Type")) != "Action") continue;
@@ -141,12 +142,16 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
             Resolve(destination.Data[0]) is not NumericToken { HasDecimalPlaces: false } page || page.Long < 0) return PdfHyperlinkZoomKind.Unknown;
         var mode = Name(destination.Data[1]);
         if (mode == "Fit" && destination.Length == 2) return PdfHyperlinkZoomKind.FitPage;
+        if (mode == "FitB" && destination.Length == 2) return PdfHyperlinkZoomKind.FitBoundingBox;
+        if (mode == "FitR" && destination.Length == 6 && Rectangle(destination)) return PdfHyperlinkZoomKind.FitRectangle;
+        if (mode is "FitBH" or "FitBV" && destination.Length == 3 && Coordinate(destination.Data[2]))
+            return mode == "FitBH" ? PdfHyperlinkZoomKind.FitBoundingWidth : PdfHyperlinkZoomKind.FitBoundingHeight;
         if (mode is "FitH" or "FitV" && destination.Length == 3 && Coordinate(destination.Data[2]))
             return mode == "FitH" ? PdfHyperlinkZoomKind.FitWidth : PdfHyperlinkZoomKind.FitHeight;
         if (mode == "XYZ" && destination.Length == 5 && Coordinate(destination.Data[2]) && Coordinate(destination.Data[3]) &&
             Resolve(destination.Data[4]) is NumericToken zoom && double.IsFinite(zoom.Double) && zoom.Double > 0) return PdfHyperlinkZoomKind.FixedFactor;
         // PDF Reference 1.7 Table 8.2: XYZ zoom 0/null retains the current factor;
-        // FitH/FitV null coordinates retain position, not magnification.
+        // FitH/FitV/FitBH/FitBV null coordinates retain position, not magnification.
         return PdfHyperlinkZoomKind.Unknown;
     }
 
