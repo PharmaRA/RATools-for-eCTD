@@ -78,8 +78,9 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         {
                             if (array.Length < 2 || Resolve(array.Data[0]) is not NumericToken { HasDecimalPlaces: false } targetPage || targetPage.Long < 0) continue;
                             var mode = Name(array.Data[1]);
-                            if (mode == "Fit" && array.Length == 2) pageTarget = targetPage.Long;
-                            else if (mode is "FitH" or "FitV" && array.Length == 3 && Coordinate(array.Data[2])) pageTarget = targetPage.Long;
+                            if (mode is "Fit" or "FitB" && array.Length == 2) pageTarget = targetPage.Long;
+                            else if (mode is "FitH" or "FitV" or "FitBH" or "FitBV" && array.Length == 3 && Coordinate(array.Data[2])) pageTarget = targetPage.Long;
+                            else if (mode == "FitR" && array.Length == 6 && Rectangle(array)) pageTarget = targetPage.Long;
                             else if (mode != "XYZ" || array.Length != 5 || !Coordinate(array.Data[2]) || !Coordinate(array.Data[3]) ||
                                 Resolve(array.Data[4]) is not NullToken &&
                                 (Resolve(array.Data[4]) is not NumericToken factor || !double.IsFinite(factor.Double) || factor.Double < 0)) continue;
@@ -155,6 +156,13 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
         NumericToken number => double.IsFinite(number.Double),
         _ => false
     };
+
+    private bool Rectangle(ArrayToken destination) =>
+        Resolve(destination.Data[2]) is NumericToken left && double.IsFinite(left.Double) &&
+        Resolve(destination.Data[3]) is NumericToken bottom && double.IsFinite(bottom.Double) &&
+        Resolve(destination.Data[4]) is NumericToken right && double.IsFinite(right.Double) &&
+        Resolve(destination.Data[5]) is NumericToken top && double.IsFinite(top.Double) &&
+        right.Double > left.Double && top.Double > bottom.Double;
 
     private PdfExternalHyperlinkKind ReadExternal(DictionaryToken annotation, DictionaryToken? catalog)
     {

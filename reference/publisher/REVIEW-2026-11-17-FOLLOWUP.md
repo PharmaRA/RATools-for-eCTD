@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5200/5202共享前置：FitR/FitB系列页面链接目标（两条仍Partial，主代理限定只读自审及终态核对通过）。** 5117已提交`5d3fe0f`。依据本轮已核Adobe表8.2/8.50，在独立完整页树、唯一间接批注归属、有效矩形、页面owner和Filespec门槛内新增FitB/FitBH/FitBV及正面积FitR文件/页目标。所有新增参数经过原预算/取消Resolve，null/退化/反向FitR未知；不借书签身份，不改变5203/5217动作及缩放范围。
+
+red八项全败，解析/源及目标页树前提通过后预期Fail实际NE；candidate **194/194**（5200新增43），同构建targets **244/244**（5202为125含新增14、5201为61、5215为58）、semantics **280/280**（5203为128、5217为152）、pipeline **52/52**（PdfPig17、PDF管线23、交付12），最终九类 **770/770、0失败/跳过**。覆盖参数/null/矩形、页面/批注/Filespec身份、历史/字面路径/损坏与缺失分离、双观察顺序及目标页树、额度/取消。坏页父引用仍按底层解析失败处理，不放宽前提。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，QualifiedGuard=`remaining107-qualification-20261121-v3`；Evidence=`.artifacts/local-check/fda5200-fit-box-{red,candidate,targets,semantics,pipeline}-20261129`，后三组显式BuildFrom=`fda5200-fit-box-candidate-20261129/build`，精确Filter见各summary.json。红测build0/test1；候选三Build及四组test退出0。构建26/26、各测试5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。五交付输入SHA绑定；四组程序集SHA`90b454b73f1361529812e5c17f438fd971bc941ecc26b3f95cf3600180bf8614`、manifest SHA`1d667215e85392ef1aa7ff3df7417dd5dc76ff33a0e3c4573493e9aef3d93df0`一致；四组TRX SHA依次`bfa2420d939195ff50d1aa8dc780da6708b09624791c07995118e3f213f1f0bc`、`de6d1e4667ec94abac6b6ce69df47db3b89bb0fb0e592627ee28f935db77f818`、`8cc6eeb55af001713c6c010d616472f72487459c05208e2a0cb557c675b19251`、`e0e5df24f43fd8fe7dcdcef30982cc125119df7246dac3f0daeda8725446423d`。目录167条canonical SHA`12904ab3e78cec961d8f35d7eccd06c235eeb24b8e50a92079b502cadfc11a67`合同通过。证据校验副本在`backups/fda5200-fit-box-20261129/evidence/`，两轮实际构建bin/obj仅回收，三复用组无新构建。PdfPig-v58，其他版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。下一5203独立页面链接FitR/FitB动作链红测，5217缩放仍保持独立。
+
 **FDA5117第五轮：FitR/FitB系列书签非继承缩放（仍Partial，主代理限定只读自审及终态核对通过）。** 5103已提交`6561df0`。依据本轮已核Adobe表8.2/8.50，追加四种书签缩放枚举，复用矩形参数校验；原枚举值、完整书签树/Filespec/冻结路径唯一性及捕获/来源/日期门槛保持，页面链接缩放不改。
 
 red六项全败，真实解析/书签前提通过后预期Fail实际NE；candidate四类 **237/237**（5117为185含新增46、PdfPig17、PDF管线23、交付12），同构建files **193/193**、navigation **287/287**（5102为119、5103为168）、hyperlink **152/152**，最终八类 **869/869、0失败/跳过**，非全仓测试。覆盖参数/null/矩形/范围拒绝、Filespec、日期、额度/取消、顺序和新类别冲突隔离；5100两处旧“缩放未知”断言随新增事实更新，不改变缺文件判断。主代理限定只读自审通过，无子代理。
