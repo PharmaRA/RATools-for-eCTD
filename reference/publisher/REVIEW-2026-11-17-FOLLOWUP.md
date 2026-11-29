@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5117第四轮：FitH/FitV非继承书签缩放（仍Partial，主代理限定只读自审及终态核对通过）。** 5103已提交`97ce720`。沿用本轮已核Adobe表8.2/8.50，追加FitWidth/FitHeight书签枚举值，原值保持；ReadZoom要求完整三项目的地及有限数值/null坐标，null只保留位置。原完整大纲、Filespec、重复路径、来源/日期和预算门槛保持，超链接缩放枚举/读取器不改。
+
+red六项全败，真实解析/书签前提通过后漏报NE；candidate五类 **295/295**（5117为139含新增41、超链接缩放104、PdfPig17、PDF管线23、交付12），consumers同构建三类 **378/378**（5100为149、5102为105、5103为124）。合计八类 **673/673、0失败/跳过**，不是全仓测试。覆盖数值/null、Filespec、错误参数/页号/动作/范围、日期、额度、取消及新类别冲突隔离；原FitH未知对照改为缺参数，5100两处旧“无缩放”断言随本项支持更新，文件目标判断不变。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`；Evidence为`.artifacts/local-check/fda5117-fit-axis-candidate-20261129`和`fda5117-fit-axis-consumers-20261129`，第二组显式BuildFrom复用第一组build，QualifiedGuard=`remaining107-qualification-20261121-v3`，Filter见各自summary.json。三Build及两个test退出0；构建26/26、两组测试各5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。9交付/直接依赖输入SHA绑定，两组程序集SHA`0b10131ddb316be02a571fe2e6dbcb342532b216f87ed6acfce78a9f6df0ee37`和manifest SHA`2f6861095c4afd5081661f28f731ac83094c397f0872834419c0bc495f39bede`一致；TRX SHA分别`6e51a7402a9ccac5dc6a7635618b40741b129cd88220a706dc9639478b6f81e4`、`6e8f4eb06c9fb1947fa65db784473ad2e3906f334859151c05aa1a4b2c95df62`。目录167条canonical SHA`400a07bd659e0dbaceddaa377362b0058d0c89fe9bef52620ef911a462b0bfc6`独立合同通过。证据及副本在`.artifacts/local-check/fda5117-fit-axis-*-20261129`和`backups/fda5117-fit-axis-20261129/evidence/`；红测/候选bin/obj仅回收，consumer无独立构建。PDF-validator-v55、PdfPig-v50；库存67/56/24、待完整覆盖80、原107完整27不变。下一5200页面Link的轴向目的地文件事实独立红测，原完整页树/批注身份门槛不能省略。
+
 **FDA5103第四轮：FitH/FitV完整书签动作链（仍Partial，主代理限定只读自审及终态核对通过）。** 5100共享目标事实已提交`492c9c7`。本次实际只读内存取得Adobe PDF Reference 1.7第648页表8.43（HTTP200，SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`），Next字典/数组按顺序递归执行，与前项表8.2/8.50共同支持新增FitH/FitV目的地。新增独立默认关闭的allowAxisFit，仅书签调用开启；超链接已有XYZ策略不变。仍要求完整链、大纲身份、非负整数页号、有限数值/null坐标及原Filespec限制。
 
 red四项全败，真实PDF解析/书签前提通过后动作计数漏报NE；candidate五类 **273/273、0失败/跳过**（书签多动作124含新增35、超链接多动作97、PdfPig17、PDF管线23、交付12）。覆盖首/后续动作、三动作/间接Next、错误尾部、空/循环/冲突链、父项/标题、页面链接/打开动作隔离、独立开关与工作/深度/链接预算、finding额度、取消和Partial报告。主代理限定只读自审通过，无子代理，candidate即最终证据。

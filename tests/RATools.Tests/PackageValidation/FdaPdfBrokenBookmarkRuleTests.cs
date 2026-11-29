@@ -32,7 +32,8 @@ public sealed class FdaPdfBrokenBookmarkRuleTests
         Assert.Equal(CheckStatus.Fail, check.Status);
         Assert.Equal("0001/missing.pdf", Assert.Single(check.Findings).Actual);
         Assert.Equal(0L, Assert.Single(facts.BookmarkFiles).ZeroBasedPageIndex);
-        Assert.Empty(facts.NonInheritingBookmarkZooms);
+        Assert.Equal(destination.Contains("/FitH", StringComparison.Ordinal) ? PdfBookmarkZoomKind.FitWidth : PdfBookmarkZoomKind.FitHeight,
+            Assert.Single(facts.NonInheritingBookmarkZooms).Kind);
         Assert.Empty(facts.MultipleBookmarkActions);
     }
 
@@ -95,7 +96,7 @@ public sealed class FdaPdfBrokenBookmarkRuleTests
         var result = await Run(await Fixture(Build("/submission/missing.pdf", scenario, "[0 /FitV null]")));
         Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5115").Status);
         Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5117").Status);
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5117").Status);
     }
 
     [Theory]

@@ -139,10 +139,13 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
         var mode = Name(destination.Data[1]);
         var kind = PdfBookmarkZoomKind.Unknown;
         if (mode == "Fit" && destination.Length == 2) kind = PdfBookmarkZoomKind.FitPage;
+        else if (mode is "FitH" or "FitV" && destination.Length == 3 && Coordinate(destination.Data[2]))
+            kind = mode == "FitH" ? PdfBookmarkZoomKind.FitWidth : PdfBookmarkZoomKind.FitHeight;
         else if (mode == "XYZ" && destination.Length == 5 && Coordinate(destination.Data[2]) && Coordinate(destination.Data[3]) &&
             Resolve(destination.Data[4]) is NumericToken zoom && double.IsFinite(zoom.Double) && zoom.Double > 0)
             kind = PdfBookmarkZoomKind.FixedFactor;
-        // PDF Reference 1.7 Table 8.2: XYZ zoom 0 or null retains the current factor.
+        // PDF Reference 1.7 Table 8.2: XYZ zoom 0/null retains the current factor;
+        // FitH/FitV null coordinates retain position, not magnification.
         if (kind != PdfBookmarkZoomKind.Unknown) _zooms.Add(new($"outline[{number}]/A/D", kind));
     }
 
