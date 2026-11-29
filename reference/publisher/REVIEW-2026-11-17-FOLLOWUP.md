@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5038第四轮：原始叶ID与报告定位（仍Partial，主代理限定只读自审及终态核对通过）。** 5032已提交`5e9b386`；5034表单身份和5035其他版本声明/PDF-A资格依赖保留。5038在原有逐叶资格门槛中补非空唯一原始ID与派生ID一致、元素/叶NodePath定位一致、报告LeafId一致；冲突叶跳过且不消耗另一合格引用额度。文件名、非年报起始活动、Error级别及其他适用性不变。
+
+red六项1过5败，缺原文/原始ID冲突及三种定位错位均误Fail；candidate八类 **306/306、0失败/跳过**（5038为141含新增26、表单绑定9、表单读取8、区域50、中断16、XML42、文件28、交付12）。覆盖默认/重复ID、同名异命名空间、派生ID和缺失定位、同文件两引用前后顺序下独立finding及零/一条额度。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda5038-leaf-identity-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。7交付/直接依赖输入SHA绑定；manifest SHA`392fa770dc5c48ce427350c7642c964e52058daf1a20fa4fdb17e48ac575268b`、TRX SHA`86a05208165513cdbe8ff2ec06b770ee72ef835ea33186de8818492ebda21008`；目录167条canonical SHA`528005570e6c2a19a607bf15710921250cad5211daadec7ab89294f413f3bdcc`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda5038-leaf-identity-*-20261129`和`backups/fda5038-leaf-identity-20261129/evidence/`，bin/obj仅回收。file-v136，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+下一5045依据准备：只读内存获取[Adobe PDF Reference 1.7](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf)，SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`；第140页OpenAction允许目的地数组或动作字典，第582页Fit/XYZ缩放语义、第647/654页GoTo动作与D目的地、第648页Type/Next动作链已核对。首次pypdf不可用，改用已安装pymupdf成功，未安装依赖/未落盘。仅准备单一直接GoTo字典分支，Next存在、命名/间接目标及其他入口仍未资格；尚未实现或运行该分支红测。5040完整线性化依赖保留，不重开已完成终止异常保护。
+
 **FDA5032第四轮：申请类型原始证据（仍Partial，主代理限定只读自审及终态核对通过）。** 3078已提交`2a09c29`；5005字体程序、5020/5029/5030实际表单身份依赖保留。仅要求非默认申请类型原始显式值与解析值一致后参与重复文件分组；共享表单绑定器、文件名marker/去重、实际表单身份、Info级别及其他范围不改。
 
 red四项2过2败，缺原文/规范化冲突误Fail，有效显式及默认属性对照通过；candidate八类 **237/237、0失败/跳过**（5032为72含新增13、表单绑定9、表单读取8、区域50、中断16、XML42、文件28、交付12）。覆盖原始值冲突、两个申请前后顺序下独立重复、未知类型不得与同号码另一组拼接、零/一条finding额度。主代理限定只读自审通过，无子代理，candidate即最终证据。

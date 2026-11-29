@@ -15,6 +15,107 @@ public sealed class FdaWrongApplicationFormRuleTests
     private const string RuleId = "FDA47-5038";
 
     [Theory]
+    [InlineData("valid", CheckStatus.Fail)]
+    [InlineData("missing-raw-id", CheckStatus.NotEvaluated)]
+    [InlineData("raw-id-conflict", CheckStatus.NotEvaluated)]
+    [InlineData("element-node", CheckStatus.NotEvaluated)]
+    [InlineData("leaf-node", CheckStatus.NotEvaluated)]
+    [InlineData("leaf-location-id", CheckStatus.NotEvaluated)]
+    [InlineData("default-id", CheckStatus.NotEvaluated)]
+    [InlineData("normalized-id", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-id", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-default-id", CheckStatus.NotEvaluated)]
+    [InlineData("foreign-id", CheckStatus.Fail)]
+    [InlineData("derived-id", CheckStatus.NotEvaluated)]
+    [InlineData("missing-derived-id", CheckStatus.NotEvaluated)]
+    [InlineData("missing-element-node", CheckStatus.NotEvaluated)]
+    [InlineData("missing-leaf-node", CheckStatus.NotEvaluated)]
+    [InlineData("missing-location-id", CheckStatus.NotEvaluated)]
+    public async Task WrongFormFindingRequiresConsistentLeafIdentity(string mutation, CheckStatus expected)
+    {
+        var fixture = await Fixture("nda1571");
+        var lifecycle = ChangeLeafIdentity(fixture, mutation);
+        var regional = Assert.Single(Assert.Single(lifecycle.XmlInspections).Backbones, b => b.Kind == BackboneKind.UsRegional);
+        Assert.True(regional.ReadComplete);
+        Assert.Equal(CheckStatus.Pass, regional.DtdStatus);
+        var check = Direct(fixture, lifecycle)!;
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData("missing-raw-id", "main")]
+    [InlineData("missing-raw-id", "alias")]
+    [InlineData("duplicate-id", "main")]
+    [InlineData("normalized-id", "alias")]
+    [InlineData("element-node", "main")]
+    [InlineData("element-node", "alias")]
+    [InlineData("leaf-node", "main")]
+    [InlineData("leaf-node", "alias")]
+    [InlineData("leaf-location-id", "main")]
+    [InlineData("leaf-location-id", "alias")]
+    public async Task UnknownLeafIdentityDoesNotConsumeIndependentReferenceAllowance(string mutation, string unknownId)
+    {
+        var fixture = await Fixture("same-file");
+        var lifecycle = ChangeLeafIdentity(fixture, mutation, unknownId);
+        var pending = Direct(fixture, lifecycle, remaining: 0)!;
+        Assert.Equal(CheckStatus.NotEvaluated, pending.Status);
+        Assert.Empty(pending.Findings);
+        var check = Direct(fixture, lifecycle, remaining: 1)!;
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal(unknownId == "main" ? "alias" : "main", finding.Location.LeafId);
+        Assert.Equal(ValidationSeverity.Error, finding.Severity);
+    }
+
+    private static PackageLifecycleInspection ChangeLeafIdentity(FixtureData fixture, string mutation, string leafId = "main")
+    {
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var regional = Assert.Single(xml.Backbones, b => b.Kind == BackboneKind.UsRegional);
+        var leaf = Assert.Single(regional.Leaves, item => item.Id == leafId);
+        var selected = Assert.Single(regional.Elements, element => element.NodePath == leaf.NodePath);
+        var originalId = selected.Attributes["ID"];
+        Assert.Equal(leafId, originalId.ExplicitValue);
+        Assert.Equal(leaf.NodePath, selected.Location.NodePath);
+        Assert.Equal(leaf.NodePath, leaf.Location.NodePath);
+        Assert.Equal(leafId, leaf.Location.LeafId);
+        var elements = regional.Elements.Select(element => element != selected ? element : new ParsedXmlElement(element.NodePath,
+            element.ParentPath, element.Name, element.LocalName, element.NamespaceUri, element.Attributes.Values.Select(attribute =>
+                attribute.Name != "ID" ? attribute : mutation switch
+                {
+                    "missing-raw-id" => attribute with { ExplicitValue = null },
+                    "raw-id-conflict" => attribute with { ExplicitValue = "other" },
+                    "default-id" => attribute with { IsDefault = true, ExplicitValue = null },
+                    "normalized-id" => attribute with { ExplicitValue = " " + attribute.Value + " " },
+                    _ => attribute
+                }).Concat(mutation is "duplicate-id" or "duplicate-default-id" or "foreign-id" ?
+                    [originalId with { Name = "extra:ID", NamespaceUri = mutation == "foreign-id" ? "urn:foreign" : "",
+                        IsDefault = mutation == "duplicate-default-id", ExplicitValue = mutation == "duplicate-default-id" ? null : originalId.ExplicitValue }] : []),
+            element.Children, element.Text, mutation switch
+            {
+                "element-node" => element.Location with { NodePath = "/other" },
+                "missing-element-node" => element.Location with { NodePath = null },
+                _ => element.Location
+            }));
+        var leaves = regional.Leaves.Select(item => item != leaf ? item : mutation switch
+        {
+            "leaf-node" => item with { Location = item.Location with { NodePath = "/other" } },
+            "leaf-location-id" => item with { Location = item.Location with { LeafId = "other" } },
+            "derived-id" => item with { Id = "other", Location = item.Location with { LeafId = "other" } },
+            "missing-derived-id" => item with { Id = null, Location = item.Location with { LeafId = null } },
+            "missing-leaf-node" => item with { Location = item.Location with { NodePath = null } },
+            "missing-location-id" => item with { Location = item.Location with { LeafId = null } },
+            _ => item
+        });
+        var changed = new ParsedBackbone(regional.LogicalPath, regional.ProfileSnapshotId, regional.Kind, regional.ReadComplete, regional.DtdStatus,
+            regional.DocumentTypeName, regional.SystemIdentifier, regional.PublicIdentifier, elements, regional.Nodes, leaves,
+            regional.IdIndex.Values.SelectMany(ids => ids), regional.ResolvedAssets);
+        var modified = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, xml.LimitsDigest,
+            xml.Backbones.Select(b => b == regional ? changed : b), xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles);
+        return new(fixture.Input.Packages, fixture.Lifecycle.ProfileSnapshotId, [modified], [], [], [], fixture.Context.Catalog.Digest, fixture.Context.Assets.Digest);
+    }
+
+    [Theory]
     [InlineData("fdaat1", "fdast6", "fdasst7")]
     [InlineData("fdaat1", "fdast7", "fdasst1")]
     [InlineData("fdaat1", "fdast8", "fdasst1")]

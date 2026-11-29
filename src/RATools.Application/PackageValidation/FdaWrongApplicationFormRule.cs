@@ -106,6 +106,8 @@ internal static class FdaWrongApplicationFormRule
                 {
                     Tick();
                     if (!elements.TryGetValue(leaf.NodePath, out var element) || element is not { Name: "leaf", LocalName: "leaf", NamespaceUri: "" } ||
+                        string.IsNullOrEmpty(leaf.Id) || Explicit(element, "ID") != leaf.Id ||
+                        element.Location.NodePath != element.NodePath || leaf.Location.NodePath != leaf.NodePath || leaf.Location.LeafId != leaf.Id ||
                         leaf.Operation is not ("new" or "replace" or "append") || Explicit(element, "operation") != leaf.Operation ||
                         leaf.Href is null || Explicit(element, "href", "http://www.w3c.org/1999/xlink") != leaf.Href ||
                         leaf.Location.LogicalPath != regional.LogicalPath || leaf.Location.SequenceNumber != sequence) continue;
