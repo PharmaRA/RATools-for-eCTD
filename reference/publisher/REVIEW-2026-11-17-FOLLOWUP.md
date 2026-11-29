@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA3078第二轮：节点定位一致性（仍Partial，主代理限定只读自审及终态核对通过）。** 1990已提交`799aa12`；2001/2021/2043实际申报见证、2003其他URI资格及2024–2026剩余适用性继续留队，2002既有恢复诊断和3001/3015/3029已完成项不重开。3078仅在现有元素身份检查中要求Location.NodePath等于实际NodePath，无新增扫描或工作预算变化；区域/扩展/父章节适用性与delete叶存在性判据不变。
+
+red五项2过3败，空章节错误/缺失定位误Fail、有叶章节错误定位误Pass，有效定位两个对照通过；candidate六类 **189/189、0失败/跳过**（3078为42含新增12、生命周期49、中断16、XML42、文件28、交付12）。新增覆盖根/祖先/章节/普通叶/delete叶定位冲突；主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda3078-node-location-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。6交付/直接依赖输入SHA绑定；manifest SHA`1d91201d29a5a77449c4d05dcc19087cf45cd5c5adb5a2bcda195f25c4468c03`、TRX SHA`b731564f33d10350f623c15871976b376ce72e2d7e8a917324471a7ecc86d135`；目录167条canonical SHA`1945575524eb5772cba4908fda514e104817a0753ed24a7c08008c4cc48df2f5`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda3078-node-location-*-20261129`和`backups/fda3078-node-location-20261129/evidence/`，bin/obj仅回收。file-v134，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+后续限定核对：3102当前分类、历史引用和取消/打开失败已有证据，未证实新缺口。5005可选字体解析捕获输入变更的候选，经PdfPigPackageInspector.CancellationStream记录原始PackageInputChangedException并在发布事实前/普通异常出口ThrowIfInputChanged的实际路径核对后撤回，不重复修改；其余字体程序、嵌套资源和历史范围仍未资格。Hindsight本次无2003相关规范命中，旧状态不用于当前验收。继续固定队列后续可执行项。
+
 **FDA1990第二轮：当前owner原始属性门槛（仍Partial，主代理限定只读自审及终态核对通过）。** 1985已提交`b931592`。1990在现有有界属性扫描内要求ID/operation/href展开名称唯一、非默认，原始显式值与解析值一致；重复默认属性也构成冲突，未知操作不授权delete排除。章节分组、路径身份、同章节不同实例解释及独立错误保留语义不变，无共享绑定器修改。
 
 red八项2过6败，三属性缺原文/规范化冲突误Fail，有效显式和默认操作对照通过；candidate七类 **276/276、0失败/跳过**（1990为73含新增32、STF绑定56、生命周期49、中断16、XML42、文件28、交付12）。覆盖同值/默认重复、同名异命名空间与href别名、两个STF不同观察顺序下独立违规、零/一条finding额度及未知owner不授权Pass/delete排除。主代理限定只读自审通过，无子代理，candidate即最终证据。

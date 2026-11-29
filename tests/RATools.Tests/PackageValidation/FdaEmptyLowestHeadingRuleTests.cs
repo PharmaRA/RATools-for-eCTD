@@ -13,6 +13,56 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaEmptyLowestHeadingRuleTests
 {
     private const string RuleId = "FDA47-3078";
+
+    [Theory]
+    [InlineData("empty", "valid", CheckStatus.Fail)]
+    [InlineData("leaf", "valid", CheckStatus.Pass)]
+    [InlineData("empty", "wrong", CheckStatus.NotEvaluated)]
+    [InlineData("empty", "missing", CheckStatus.NotEvaluated)]
+    [InlineData("leaf", "wrong", CheckStatus.NotEvaluated)]
+    public async Task HeadingConclusionRequiresMatchingNodeLocation(string scenario, string location, CheckStatus expected)
+    {
+        var fixture = WithNodeLocation(await Fixture(scenario), "m2-2-introduction", location);
+        var index = Assert.Single(Assert.Single(fixture.Lifecycle.XmlInspections).Backbones, b => b.Kind == BackboneKind.Ich);
+        Assert.True(index.ReadComplete);
+        Assert.Equal(CheckStatus.Pass, index.DtdStatus);
+        var check = Direct(fixture)!;
+        Assert.Equal(expected, check.Status);
+        if (expected == CheckStatus.NotEvaluated) Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("empty", "ectd:ectd", "wrong")]
+    [InlineData("empty", "ectd:ectd", "missing")]
+    [InlineData("empty", "m2-common-technical-document-summaries", "wrong")]
+    [InlineData("empty", "m2-common-technical-document-summaries", "missing")]
+    [InlineData("leaf", "report", "wrong")]
+    [InlineData("leaf", "report", "missing")]
+    [InlineData("delete-leaf", "old", "wrong")]
+    public async Task ConnectedTreeCannotQualifyConflictingRootAncestorOrLeafLocation(string scenario, string elementName, string location)
+    {
+        var check = Direct(WithNodeLocation(await Fixture(scenario), elementName, location))!;
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    private static FixtureData WithNodeLocation(FixtureData fixture, string elementName, string location)
+    {
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var index = Assert.Single(xml.Backbones, b => b.Kind == BackboneKind.Ich);
+        var subject = Assert.Single(index.Elements, e => e.Name == elementName || e.Attribute("ID") == elementName);
+        var elements = index.Elements.Select(element => element != subject ? element : new ParsedXmlElement(element.NodePath,
+            element.ParentPath, element.Name, element.LocalName, element.NamespaceUri, element.Attributes.Values, element.Children,
+            element.Text, element.Location with { NodePath = location switch { "wrong" => "/other", "missing" => null, _ => element.NodePath } }));
+        var changed = new ParsedBackbone(index.LogicalPath, index.ProfileSnapshotId, index.Kind, index.ReadComplete, index.DtdStatus,
+            index.DocumentTypeName, index.SystemIdentifier, index.PublicIdentifier, elements, index.Nodes, index.Leaves,
+            index.IdIndex.Values.SelectMany(ids => ids), index.ResolvedAssets, index.ProcessingInstructions);
+        var replacement = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, xml.LimitsDigest,
+            xml.Backbones.Select(b => b == index ? changed : b), xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles);
+        return fixture with { Lifecycle = new(fixture.Packages, fixture.Lifecycle.ProfileSnapshotId, [replacement], fixture.Lifecycle.Events,
+            fixture.Lifecycle.States, fixture.Lifecycle.Checks, fixture.Context.Catalog.Digest, fixture.Context.Assets.Digest) };
+    }
+
     [Theory]
     [InlineData("empty", CheckStatus.Fail, 1)]
     [InlineData("leaf", CheckStatus.Pass, 0)]

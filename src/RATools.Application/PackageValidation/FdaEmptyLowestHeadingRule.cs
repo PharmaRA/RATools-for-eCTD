@@ -46,7 +46,9 @@ internal static class FdaEmptyLowestHeadingRule
             foreach (var element in index.Elements)
             {
                 Tick();
-                if (!elements.TryAdd(element.NodePath, element) || element.Location.LogicalPath != path || element.Location.SequenceNumber != target.Manifest.SequenceNumber) return Unknown("Element identities conflict.");
+                if (!elements.TryAdd(element.NodePath, element) || element.Location.LogicalPath != path ||
+                    element.Location.SequenceNumber != target.Manifest.SequenceNumber || element.Location.NodePath != element.NodePath)
+                    return Unknown("Element identities conflict.");
             }
             var roots = new List<ParsedXmlElement>();
             foreach (var element in index.Elements)

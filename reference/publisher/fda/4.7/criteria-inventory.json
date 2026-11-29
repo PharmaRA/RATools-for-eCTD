@@ -2502,7 +2502,7 @@
           "tests/RATools.Tests/PackageValidation/FdaEmptyLowestHeadingRuleTests.cs",
           "tests/RATools.Tests/PackageValidation/FdaChecksumAttributeInterruptionTests.cs"
         ],
-        "note": "Checks current complete qualified ICH modules 2-5 lowest standard headings against exact schema ancestry and connected XML structure, excluding actual extension children. Existing leaf elements include delete leaves. Regional headings, extension-instance semantics and parent headings without lower instances remain unqualified. Low severity and no-corrective-action guidance are retained. Final selected Windows regression 158/158, including 30 FDA3078 cases, and main-agent bounded read-only review passed; Partial remains."
+        "note": "Checks current complete qualified ICH modules 2-5 lowest standard headings against exact schema ancestry and connected XML structure, excluding actual extension children. Every element location must match its actual file, sequence and node path; conflicting root, ancestor, heading or leaf locations cannot authorize a conclusion. Existing leaf elements include delete leaves. Regional headings, extension-instance semantics and parent headings without lower instances remain unqualified. Low severity and no-corrective-action guidance are retained. Latest six-class Windows regression 189/189, including 42 FDA3078 cases (12 new location cases), and main-agent bounded read-only review passed without subagents; Partial remains."
       }
     },
     {

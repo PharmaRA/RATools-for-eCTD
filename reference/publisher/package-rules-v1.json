@@ -4005,7 +4005,7 @@
       "requiredForReadiness": true,
       "allowsManualClosure": false,
       "implementationStatus": "Partial",
-      "implementationNote": "Detects leaf absence in exact schema-bound lowest standard ICH headings after complete qualified XML and connected structure checks. A delete leaf is still a leaf element. Regional headings, extension instances and parent headings with no lower instances remain unqualified. Findings preserve Low severity and the source's no-corrective-action language; component Pass does not establish full rule coverage.",
+      "implementationNote": "Detects leaf absence in exact schema-bound lowest standard ICH headings after complete qualified XML and connected structure checks. Every observed element location must agree with its file, sequence and actual node path; missing/conflicting root, ancestor, heading or leaf locations cannot authorize a conclusion. A delete leaf is still a leaf element. Regional headings, extension instances and parent headings with no lower instances remain unqualified. Findings preserve Low severity and the source's no-corrective-action language; component Pass does not establish full rule coverage.",
       "positiveFixtures": ["tests/RATools.Tests/PackageValidation/FdaEmptyLowestHeadingRuleTests.cs"],
       "negativeFixtures": ["tests/RATools.Tests/PackageValidation/FdaEmptyLowestHeadingRuleTests.cs", "tests/RATools.Tests/PackageValidation/FdaChecksumAttributeInterruptionTests.cs"],
       "componentEvidence": ["src/RATools.Application/PackageValidation/FdaEmptyLowestHeadingRule.cs", "src/RATools.Application/Ctd/IchSectionDefinitions.cs"],
