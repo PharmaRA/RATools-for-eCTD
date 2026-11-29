@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5045第四轮：FitH/FitV打开缩放（仍Partial，主代理限定只读自审及终态核对通过）。** 1425已提交`831f8a6`。实际只读内存取得[Adobe PDF Reference 1.7](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf)，HTTP200、SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`；表8.2第582–583页明确FitH/FitV分别设为适合宽度/高度，null坐标只保留位置。新增三项直接目的地数组资格，追加FitWidth/FitHeight枚举，原枚举值不变；复用已有完整页树/目标页、AA/Names/AcroForm排除和单一直接GoTo门槛。未修改通用导航及书签/超链接缩放读取器，FitR/FitB系列仍未知。
+
+red八项全败，真实解析/完整页树前提通过后明确缩放漏报NE；candidate五类 **312/312**（打开视图208含新增61、内容处理52、PdfPig17、PDF管线23、交付12），navigation复用同构建两类 **202/202**（书签缩放98、超链接缩放104）。合计七类 **514/514、0失败/跳过**，不是全仓测试。覆盖直接数组/GoTo、数值/null坐标、缺参数/类型/间接坐标、目标页、覆盖动作、其他模式未知、捕获/页数/动作绑定、日期、额度、取消与Partial报告。旧FitH未知对照改为缺坐标对照。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`；Evidence为`.artifacts/local-check/fda5045-fit-axis-candidate-20261129`和`fda5045-fit-axis-navigation-20261129`，第二组显式BuildFrom指向第一组build，QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见各自summary.json。三Build及两个test退出0；构建26/26、两组测试各5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。8交付/直接依赖输入SHA绑定，两组程序集SHA`c068253144f8a654d0c95073ff1db01ee51dc27d7d4401290f902cf50174b733`和manifest SHA`589f7a878f9b56108a1fbf1431ea11a3d9b1f7faddf3f320c663af45635ea20b`一致；TRX SHA分别`a93ae7e0e1c8cc50dd16477ee95edf3a516fca347df6d66210c69084bc9b85a3`、`f254f02905f83ed73f983817ce4265fc9ebd0d5e84658f4db510c212653f0e4e`。目录167条canonical SHA`fc6ffb59265463df4747c11dbbcd81a7ce3997e9a6d3be9dff4e96be78282ef1`独立合同通过。证据及副本在`.artifacts/local-check/fda5045-fit-axis-*-20261129`和`backups/fda5045-fit-axis-20261129/evidence/`；红测及候选两轮实际构建bin/obj仅回收，navigation无独立构建。PDF-validator-v54、PdfPig-v46，file-v140不变；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+按序依赖核对：1544–1737及STF/历史业务资格无新依据，保留原依赖。1789恢复STF误作普通内容的候选经直接调用链撤回：PackageStfInspector以全部backbone.ReadComplete初始化InventoryComplete，恢复场景必有未完成区域观察，因此PackageStfBindingReader.TargetScopeComplete=false，1789入口已保持未知；没有实施无收益改动。5050密码/表单身份依赖保持；下一5057解析回调取消后正常返回的独立红测，不将已完成异常取消路径重复修改。
+
 **FDA1425第二轮：缺checksum范围的原始operation资格（仍Partial，主代理限定只读自审及终态核对通过）。** 1368已提交`084bf62`。仅在RequiredRuleId分支完整有界扫描operation展开名称，要求唯一、非默认原始值与解析/派生操作一致；delete排除也需此证据。未知引用不消耗finding额度，其他已知缺checksum仍保留。1408算法判据、1426删除checksum判据和原共享finding顺序不变。
 
 red五项1过4败：有效显式对照通过，缺原文、规范化、重复、派生冲突均误Fail；candidate **224/229** 的五败集中在旧中断/预算夹具，其operation未填写ExplicitValue，不能再证明已知new。只补非默认operation原文，默认仍null；未改预算/取消断言或生产门槛。candidate2八类 **229/229、0失败/跳过**（绑定47含新增24、1425原规则26、1408为29、1426为29、中断16、XML42、文件28、交付12）。覆盖默认/重复默认/冲突/异命名空间、delete未知与有效排除、工作边界、独立叶前后顺序、finding额度和共享分支不变对照。主代理限定只读自审通过，无子代理。

@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v45";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v46";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -208,9 +208,15 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                     if (page.ContainsKey(NameToken.Create("AA"))) return PdfOpeningZoomKind.Unknown;
                 }
                 // PDF Reference Table 8.2: direct XYZ zero/null retains zoom;
-                // Fit and a positive finite XYZ factor explicitly select it.
+                // Fit/FitH/FitV and a positive finite XYZ factor explicitly select it.
+                // Null in FitH/FitV retains position, not magnification (p. 583).
                 var kind = destination.Data[1] as NameToken;
                 if (kind?.Data == "Fit" && destination.Length == 2) return PdfOpeningZoomKind.FitPage;
+                if (destination.Length == 3 && Coordinate(destination.Data[2]))
+                {
+                    if (kind?.Data == "FitH") return PdfOpeningZoomKind.FitWidth;
+                    if (kind?.Data == "FitV") return PdfOpeningZoomKind.FitHeight;
+                }
                 if (kind?.Data == "XYZ" && destination.Length == 5 && Coordinate(destination.Data[2]) && Coordinate(destination.Data[3]) &&
                     destination.Data[4] is NumericToken zoom && double.IsFinite(zoom.Double) && zoom.Double > 0)
                     return PdfOpeningZoomKind.FixedFactor;

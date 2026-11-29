@@ -16,6 +16,120 @@ public sealed class FdaPdfOpeningViewRuleTests
     private const string RuleId = "FDA47-5045";
 
     [Theory]
+    [InlineData("FitH", "0", false)]
+    [InlineData("FitH", "null", false)]
+    [InlineData("FitV", "0", false)]
+    [InlineData("FitV", "null", false)]
+    [InlineData("FitH", "100", true)]
+    [InlineData("FitH", "null", true)]
+    [InlineData("FitV", "100", true)]
+    [InlineData("FitV", "null", true)]
+    public async Task AxisFitOpeningSelectsMagnificationEvenWhenPositionIsRetained(string mode, string coordinate, bool action)
+    {
+        var destination = "[3 0 R /" + mode + " " + coordinate + "]";
+        var opening = action ? "<< /S /GoTo /D " + destination + " >>" : destination;
+        var result = await Run(await Fixture(Build("/OpenAction " + opening, false)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.Equal(1, facts.QualifiedPageCount);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal("catalog/OpenAction", finding.Location.FieldPath);
+        Assert.Equal(mode == "FitH" ? "FitWidth" : "FitHeight", finding.Actual);
+    }
+
+    public static IEnumerable<object[]> UnqualifiedAxisDestinations()
+    {
+        foreach (var mode in new[] { "FitH", "FitV" })
+        foreach (var action in new[] { false, true })
+        foreach (var parameters in new[] { "", " (0)", " /zero", " true", " []", " 0 1", " 99 0 R" })
+            yield return ["[3 0 R /" + mode + parameters + "]", action];
+    }
+
+    [Theory]
+    [MemberData(nameof(UnqualifiedAxisDestinations))]
+    public async Task AxisFitRequiresOneDirectNumericOrNullCoordinate(string destination, bool action)
+    {
+        var opening = action ? "<< /S /GoTo /D " + destination + " >>" : destination;
+        var result = await Run(await Fixture(Build("/OpenAction " + opening, false)));
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("[99 0 R /FitH 0]")]
+    [InlineData("[4 0 R /FitV 0]")]
+    [InlineData("[0 /FitH 0]")]
+    [InlineData("[3 0 R /FitH 0] /AA << >>")]
+    [InlineData("[3 0 R /FitV null] /Names << >>")]
+    [InlineData("[3 0 R /FitH 0] /AcroForm << /Fields [] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /FitV 0] /Next null >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /FitH null] /Unknown true >>")]
+    [InlineData("[3 0 R /FitB]")]
+    [InlineData("[3 0 R /FitBH 0]")]
+    [InlineData("[3 0 R /FitBV 0]")]
+    [InlineData("[3 0 R /FitR 0 0 100 100]")]
+    public async Task AxisFitDoesNotQualifyOtherModesTargetsOrOverridingActions(string opening)
+    {
+        var result = await Run(await Fixture(Build("/OpenAction " + opening, false)));
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("FitH", 0)]
+    [InlineData("FitH", 1)]
+    [InlineData("FitV", 0)]
+    [InlineData("FitV", 1)]
+    public async Task AxisFitHonorsAllowanceAndCancelledProgress(string mode, int remaining)
+    {
+        var fixture = await Fixture(Build("/OpenAction [3 0 R /" + mode + " null]", false));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfOpeningViewRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        Assert.Equal(remaining, run.FindingCount);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfOpeningViewRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(mode == "FitH" ? "FitWidth" : "FitHeight", Assert.Single(retained!.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("2016-09-20", CheckStatus.NotEvaluated)]
+    [InlineData("2016-09-21", CheckStatus.Fail)]
+    [InlineData(null, CheckStatus.NotEvaluated)]
+    public async Task AxisFitRetainsDateQualifiedPartialReport(string? date, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("/OpenAction << /S /GoTo /D [3 0 R /FitV -10] >>", false), date);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(PdfOpeningZoomKind.FitWidth, "hash")]
+    [InlineData(PdfOpeningZoomKind.FitHeight, "hash")]
+    [InlineData(PdfOpeningZoomKind.FitWidth, "pages")]
+    [InlineData(PdfOpeningZoomKind.FitHeight, "pages")]
+    [InlineData(PdfOpeningZoomKind.FitWidth, "no-action")]
+    [InlineData(PdfOpeningZoomKind.FitHeight, "no-action")]
+    public async Task AxisFitFrozenEvidenceRequiresCapturePagesAndAction(PdfOpeningZoomKind kind, string variant)
+    {
+        var fixture = await Fixture(Build("/OpenAction [3 0 R /FitH 0]", false));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var facts = new PackagePdfFacts(document.Facts!.Basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            openingView: document.Facts.OpeningView! with { OpeningZoom = kind, HasViewActions = variant != "no-action" },
+            qualifiedPageCount: variant == "pages" ? null : 1);
+        var run = new FdaPdfOpeningViewRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document with { Facts = facts, CapturedSha256 = variant == "hash" ? new string('0', 64) : document.CapturedSha256 }, 1);
+        Assert.Equal(CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+    }
+
+    [Theory]
     [InlineData("<< /S /GoTo /D [3 0 R /Fit] >>", PdfOpeningZoomKind.FitPage, CheckStatus.Fail)]
     [InlineData("<< /Type /Action /S /GoTo /D [3 0 R /Fit] >>", PdfOpeningZoomKind.FitPage, CheckStatus.Fail)]
     [InlineData("<< /S /GoTo /D [3 0 R /XYZ null null 1] >>", PdfOpeningZoomKind.FixedFactor, CheckStatus.Fail)]
@@ -66,7 +180,7 @@ public sealed class FdaPdfOpeningViewRuleTests
     [InlineData("[3 0 R /XYZ (0) null 1]")]
     [InlineData("[3 0 R /XYZ null null 1 0]")]
     [InlineData("[3 0 R /Fit 0]")]
-    [InlineData("[3 0 R /FitH 0]")]
+    [InlineData("[3 0 R /FitH]")]
     [InlineData("[3 0 R /Unknown]")]
     [InlineData("[99 0 R /Fit]")]
     [InlineData("[4 0 R /Fit]")]
@@ -112,7 +226,7 @@ public sealed class FdaPdfOpeningViewRuleTests
     [InlineData("<< /S /GoTo /D [99 0 R /Fit] >>")]
     [InlineData("<< /S /GoTo /D [4 0 R /Fit] >>")]
     [InlineData("<< /S /GoTo /D [0 /Fit] >>")]
-    [InlineData("<< /S /GoTo /D [3 0 R /FitH 0] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /FitH] >>")]
     [InlineData("<< /S /GoTo /D [3 0 R /Fit] >> /AA << >>")]
     [InlineData("<< /S /GoTo /D [3 0 R /Fit] >> /Names << >>")]
     [InlineData("<< /S /GoTo /D [3 0 R /Fit] >> /AcroForm << /Fields [] >>")]
