@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5055第四轮：冲突批注与独立唯一观察（仍Partial，主代理限定只读自审及终态核对通过）。** 5045已提交`6bd9f4e`，5050密码与实际表单身份依赖保留。规则先完整有界统计非空批注路径，再逐项排除重复/冲突及无定位观察，保留另一唯一markup；仍每份物理PDF最多一条finding。未改1.15例外、原始owner属性/定位、页码和批注分类资格。
+
+red四项全部失败，重复同值或冲突类型/页码在两种观察顺序下均遮蔽独立唯一markup；candidate六类 **303/303、0失败/跳过**（批注149含新增15、内容处理52、区域50、PdfPig17、PDF管线23、交付12）。页码单独冲突、null/空/空白路径、工作额度3/4/5精确边界和零finding额度均覆盖。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda5055-annotation-conflict-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。8交付/直接依赖输入SHA绑定；manifest SHA`f59e7bbe04616dfb21045d7daebf67bcd24b13bf2bedfce091045839da71e1e2`、TRX SHA`0faef20f539301a97daaeba88f7d05ec85b4a4ce261c73c1e883ed87bb81c59b`；目录167条canonical SHA`815d237f9f5a395b5218e7bc2a342e718d48eb6219877225fc8e99d0e867ac15`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda5055-annotation-conflict-*-20261129`和`backups/fda5055-annotation-conflict-20261129/evidence/`，bin/obj仅回收。PDF-validator-v52，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+后续限定核对：5057既有完整Contents数组/取消/矛盾事实门槛无本轮证实新缺口，其他编码、OCR、嵌套内容与历史资格保留。5100–5105已有冻结路径冲突保护，不重复修改；其他动作/命名目标等依赖保留。下一5110先用失败用例区分重复不活动书签与独立唯一书签，再决定修复。
+
 **FDA5045第三轮：单一直接GoTo打开动作（仍Partial，主代理限定只读自审及终态核对通过）。** 5038已提交`0edcf93`，5040完整线性化依赖保留。依据前条已核[Adobe PDF Reference 1.7](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf)表3.25/8.2/8.43/8.49，仅扩展补充打开视图读取器：直接动作字典只允许S、可选Type和D，分别要求直接GoTo名称、Action名称与直接目的地数组。复用原Fit/正数有限XYZ、目标页及完整页树资格；Next即使null、额外键、间接动作/目的地、命名目标与其他动作入口保持未知，XYZ零/null不报错。通用导航动作解析器未改。
 
 red六项2过4败，四个真实PDF解析/页树前提通过后明确缩放漏报NE，零倍率与Next两个未知对照通过；candidate七类 **409/409、0失败/跳过**（打开视图147含新增45、线性化80、版本78、内容处理52、PdfPig17、PDF管线23、交付12）。覆盖Type/S/D类型、额外键、Next链、目标页、页树Count、AA/Names/AcroForm、间接输入、日期、额度、取消及Partial报告。原“全部字典动作未知”用例改为Next未资格对照。主代理限定只读自审通过，无子代理，candidate即最终证据。

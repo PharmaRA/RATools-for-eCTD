@@ -17,6 +17,92 @@ public sealed class FdaPdfAnnotationRuleTests
     private const string RuleId = "FDA47-5055";
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ConflictingAnnotationPathDoesNotHideIndependentUniqueMarkup(bool knownFirst, bool identicalDuplicate)
+    {
+        var fixture = await Fixture("cover");
+        var delivery = await Run(fixture);
+        var document = Assert.Single(delivery.Pdf.Documents);
+        var ambiguous = new PdfMarkupAnnotation("page[1]/annotation[1]", 1, "Text");
+        var duplicate = identicalDuplicate ? ambiguous : ambiguous with { Subtype = "Link", PageNumber = 2 };
+        var known = new PdfMarkupAnnotation("page[1]/annotation[2]", 1, "Highlight");
+        var facts = new PackagePdfFacts(document.Facts!.Basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            markupAnnotations: knownFirst ? [known, ambiguous, duplicate] : [ambiguous, duplicate, known]);
+        var run = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, delivery.Lifecycle, fixture.Context, CancellationToken.None);
+        run.Observe(document with { Facts = facts }, 1);
+        var check = run.Finish(false)!;
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal(known.ObjectPath, finding.Location.FieldPath);
+        Assert.Equal("Highlight", finding.Actual);
+        var zero = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, delivery.Lifecycle, fixture.Context, CancellationToken.None);
+        zero.Observe(document with { Facts = facts }, 0);
+        Assert.Equal(CheckStatus.NotEvaluated, zero.Finish(false)!.Status);
+        Assert.Equal(0, zero.FindingCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PageOwnershipConflictDoesNotHideUniqueMarkup(bool knownFirst)
+    {
+        var fixture = await Fixture("cover"); var delivery = await Run(fixture);
+        var document = Assert.Single(delivery.Pdf.Documents);
+        var ambiguous = new PdfMarkupAnnotation("page[1]/annotation[1]", 1, "Text");
+        var known = new PdfMarkupAnnotation("page[1]/annotation[2]", 1, "Highlight");
+        var conflicting = ambiguous with { PageNumber = 2 };
+        var facts = new PackagePdfFacts(document.Facts!.Basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            markupAnnotations: knownFirst ? [known, ambiguous, conflicting] : [ambiguous, conflicting, known]);
+        var run = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, delivery.Lifecycle, fixture.Context, CancellationToken.None);
+        run.Observe(document with { Facts = facts }, 1);
+        Assert.Equal(known.ObjectPath, Assert.Single(run.Finish(false)!.Findings).Location.FieldPath);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData("", false)]
+    [InlineData("", true)]
+    [InlineData(" ", false)]
+    [InlineData(" ", true)]
+    public async Task UnlocatedAnnotationsCannotHideUniqueMarkup(string? path, bool knownFirst)
+    {
+        var fixture = await Fixture("cover"); var delivery = await Run(fixture);
+        var document = Assert.Single(delivery.Pdf.Documents);
+        var unknown = new PdfMarkupAnnotation(path!, 1, "Text");
+        var known = new PdfMarkupAnnotation("page[1]/annotation[2]", 1, "Highlight");
+        var facts = new PackagePdfFacts(document.Facts!.Basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            markupAnnotations: knownFirst ? [known, unknown, unknown] : [unknown, unknown, known]);
+        var run = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, delivery.Lifecycle, fixture.Context, CancellationToken.None);
+        run.Observe(document with { Facts = facts }, 1);
+        Assert.Equal(known.ObjectPath, Assert.Single(run.Finish(false)!.Findings).Location.FieldPath);
+    }
+
+    [Theory]
+    [InlineData(3, CheckStatus.NotEvaluated)]
+    [InlineData(4, CheckStatus.NotEvaluated)]
+    [InlineData(5, CheckStatus.Fail)]
+    public async Task CompleteAnnotationUniquenessScanPrecedesAnyFinding(int work, CheckStatus expected)
+    {
+        var fixture = await Fixture("cover", limits: new() { MaxPdfObjects = work });
+        var delivery = await Run(fixture);
+        var file = Assert.Single(fixture.Input.Packages.Target.Manifest.Files, f => f.LogicalPath == "0001/m1/us/report.pdf");
+        var known = new PdfMarkupAnnotation("page[1]/annotation[2]", 1, "Highlight");
+        var ambiguous = new PdfMarkupAnnotation("page[1]/annotation[1]", 1, "Text");
+        var facts = new PackagePdfFacts(new PdfInspectionResult("1.4", false, false, true, true, [], false, [], PageCount: 1),
+            [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            markupAnnotations: [known, ambiguous, ambiguous with { Subtype = "Link" }]);
+        var run = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, delivery.Lifecycle, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 1);
+        var check = run.Finish(false)!;
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]

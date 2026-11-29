@@ -154,13 +154,18 @@ internal static class FdaPdfAnnotationRule
                 document.CapturedSha256 != _expected[document.LogicalPath].Sha256 || document.Facts is not { } facts ||
                 facts.ContentProcessing != PdfContentProcessingStatus.Processed || facts.Basics.ParseError is not null ||
                 facts.Basics.PageCount is null or < 1 || facts.Basics.IsEncrypted) return;
-            var paths = new HashSet<string>(StringComparer.Ordinal);
+            var paths = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var annotation in facts.MarkupAnnotations)
-            { _token.ThrowIfCancellationRequested(); if (_work-- <= 0 || !paths.Add(annotation.ObjectPath)) return; }
+            {
+                _token.ThrowIfCancellationRequested(); if (_work-- <= 0) return;
+                if (string.IsNullOrWhiteSpace(annotation.ObjectPath)) continue;
+                paths[annotation.ObjectPath] = paths.GetValueOrDefault(annotation.ObjectPath) + 1;
+            }
             foreach (var annotation in facts.MarkupAnnotations)
             {
                 _token.ThrowIfCancellationRequested(); if (_work-- <= 0 || remaining <= 0) return;
-                if (annotation.PageNumber < 1 || annotation.PageNumber > facts.Basics.PageCount || string.IsNullOrWhiteSpace(annotation.ObjectPath) ||
+                if (string.IsNullOrWhiteSpace(annotation.ObjectPath) || paths[annotation.ObjectPath] != 1 ||
+                    annotation.PageNumber < 1 || annotation.PageNumber > facts.Basics.PageCount ||
                     annotation.Subtype is not ("Text" or "FreeText" or "Highlight" or "Underline" or "StrikeOut" or "Squiggly" or
                         "Stamp" or "Ink" or "Line" or "Square" or "Circle" or "Polygon" or "PolyLine" or "Caret")) continue;
                 _findings.Add(new(RuleId, CheckStatus.Fail, _rule.Severity, RuleId,
