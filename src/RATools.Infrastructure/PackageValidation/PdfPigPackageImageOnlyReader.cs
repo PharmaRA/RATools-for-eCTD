@@ -129,7 +129,7 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
 
     private bool PlainStream(StreamToken stream) => !HasAny(stream.StreamDictionary, "Filter", "DecodeParms", "F", "FFilter", "FDecodeParms") &&
         Resolve(Get(stream.StreamDictionary, "Length")) is NumericToken { HasDecimalPlaces: false } length && length.Long == stream.Data.Length;
-    private IToken? Resolve(IToken? value) { Tick(); return resolve(value); }
+    private IToken? Resolve(IToken? value) { Tick(); var resolved = resolve(value); token.ThrowIfCancellationRequested(); return resolved; }
     private bool HasAny(DictionaryToken dictionary, params string[] names)
     {
         foreach (var name in names) { Tick(); if (dictionary.ContainsKey(NameToken.Create(name))) return true; }

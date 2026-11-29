@@ -18,6 +18,41 @@ public sealed class FdaPdfImageOnlyRuleTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void ResolverReturningAfterCancellationCannotBecomeUnknown(bool wrongType)
+    {
+        using var stream = new MemoryStream(Build("image"));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var calls = 0;
+        var reader = new PdfPigPackageImageOnlyReader(document, _ =>
+        {
+            calls++; cancellation.Cancel();
+            return wrongType ? UglyToad.PdfPig.Tokens.NameToken.Create("Unknown") : null;
+        }, new(), cancellation.Token);
+        Assert.ThrowsAny<OperationCanceledException>(() => reader.Read());
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UncancelledUnresolvedResolverStillProducesUnknown(bool wrongType)
+    {
+        using var stream = new MemoryStream(Build("image"));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        var calls = 0;
+        var reader = new PdfPigPackageImageOnlyReader(document, _ =>
+        {
+            calls++;
+            return wrongType ? UglyToad.PdfPig.Tokens.NameToken.Create("Unknown") : null;
+        }, new(), CancellationToken.None);
+        Assert.Equal(PdfImageOnlyStatus.Unknown, reader.Read());
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void CancellationDuringSupplementalFailurePropagates(bool io)
     {
         using var stream = new MemoryStream(Build("image"));

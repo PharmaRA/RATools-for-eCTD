@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5057第四轮：解析回调正常返回后的取消传播（仍Partial，主代理限定只读自审及终态核对通过）。** 5045已提交`5a1d08d`。仅在image-only补充读取器Resolve回调正常返回后检查取消，防止null/错误类型提前返回Unknown；原Tick次数、普通异常/局部限额未知、输入变化与直接取消传播保持，不改变Contents或图像编码资格。
+
+red两项全败，取消后返回null/NameToken均未抛OperationCanceledException；candidate五类 **207/207、0失败/跳过**（image-only103含新增4、内容处理52、PdfPig17、PDF管线23、交付12）。未取消的两个对照保持Unknown，原异常分类和取消用例通过。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda5057-resolver-cancellation-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。6交付/直接依赖输入SHA绑定；manifest SHA`79d7181d9037821da4d207cd8383682521f2f076c8e2654e03bbc40897ec345a`、TRX SHA`1fb50d1f2336575215b2a92a3fdcc869db20de1df809743b5c7badaa5a8b13c1`；目录167条canonical SHA`4dfd81a51caf15e659e30cf9b51c7279e6cf75e7aaa4bcc6e61fc0a36226db2a`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda5057-resolver-cancellation-*-20261129`和`backups/fda5057-resolver-cancellation-20261129/evidence/`，bin/obj仅回收。PdfPig-v47，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+下一5100依据准备：实际只读内存取得同一Adobe PDF Reference 1.7（HTTP200，SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`），表8.50第655页明确GoToR的F是目标文件，D数组使用从0起远程页号且引用表8.2目的地语法。FitH/FitV文件目标分支尚未实现，下一先红测；共享事实的5101/5102/5115消费者需定向回归，5103动作链与5117缩放资格不随之扩大。
+
 **FDA5045第四轮：FitH/FitV打开缩放（仍Partial，主代理限定只读自审及终态核对通过）。** 1425已提交`831f8a6`。实际只读内存取得[Adobe PDF Reference 1.7](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf)，HTTP200、SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`；表8.2第582–583页明确FitH/FitV分别设为适合宽度/高度，null坐标只保留位置。新增三项直接目的地数组资格，追加FitWidth/FitHeight枚举，原枚举值不变；复用已有完整页树/目标页、AA/Names/AcroForm排除和单一直接GoTo门槛。未修改通用导航及书签/超链接缩放读取器，FitR/FitB系列仍未知。
 
 red八项全败，真实解析/完整页树前提通过后明确缩放漏报NE；candidate五类 **312/312**（打开视图208含新增61、内容处理52、PdfPig17、PDF管线23、交付12），navigation复用同构建两类 **202/202**（书签缩放98、超链接缩放104）。合计七类 **514/514、0失败/跳过**，不是全仓测试。覆盖直接数组/GoTo、数值/null坐标、缺参数/类型/间接坐标、目标页、覆盖动作、其他模式未知、捕获/页数/动作绑定、日期、额度、取消与Partial报告。旧FitH未知对照改为缺坐标对照。主代理限定只读自审通过，无子代理。
