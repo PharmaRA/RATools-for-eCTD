@@ -6,7 +6,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 // Counts complete supported action executions, never outline sibling links.
 internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
-    bool allowXyz = false)
+    bool allowXyz = false, bool allowAxisFit = false)
 {
     private readonly HashSet<IndirectReference> _activeReferences = [];
     private readonly HashSet<DictionaryToken> _activeDictionaries = new(ReferenceEqualityComparer.Instance);
@@ -46,6 +46,7 @@ internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> r
                 if (array.Length < 2 || Resolve(array.Data[0]) is not NumericToken { HasDecimalPlaces: false } page || page.Long < 0) return false;
                 var mode = Name(array.Data[1]);
                 if (mode == "Fit" && array.Length == 2) { }
+                else if (allowAxisFit && mode is "FitH" or "FitV" && array.Length == 3 && Coordinate(array.Data[2])) { }
                 else if (allowXyz && mode == "XYZ" && array.Length == 5 && Coordinate(array.Data[2]) && Coordinate(array.Data[3]))
                 {
                     var zoom = Resolve(array.Data[4]);

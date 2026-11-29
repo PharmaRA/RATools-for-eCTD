@@ -68,7 +68,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             if (!HasAny(item, "A", "Dest", "AA", "SE", "First", "Last") &&
                 (!HasAny(item, "Count") || Get(item, "Count") is NumericToken { HasDecimalPlaces: false, Long: 0 }))
                 _inactive.Add(new($"outline[{_items}]"));
-            if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true).Read(item) is int count && count > 1)
+            if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true).Read(item) is int count && count > 1)
                 _actions.Add(new($"outline[{_items}]/A", count));
             if (!Children(item, current, depth + 1)) return false;
             var next = Get(item, "Next");

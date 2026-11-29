@@ -17,6 +17,109 @@ public sealed class FdaPdfMultipleBookmarkActionsRuleTests
     private const string RuleId = "FDA47-5103";
 
     [Theory]
+    [InlineData("dictionary", "[0 /FitH null]", "[0 /Fit]", 2)]
+    [InlineData("dictionary", "[0 /Fit]", "[0 /FitV 0]", 2)]
+    [InlineData("three", "[0 /FitH 100]", "[1 /FitV null]", 3)]
+    [InlineData("indirect", "[0 /FitV null]", "[0 /FitH -10]", 2)]
+    public async Task CompleteAxisFitChainsRetainEveryBookmarkAction(string scenario, string first, string following, int count)
+    {
+        var result = await Run(await Fixture(Build(scenario, first, following)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.True(facts.Basics.HasBookmarks);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal(count.ToString(CultureInfo.InvariantCulture), Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitH]")]
+    [InlineData("[0 /FitV]")]
+    [InlineData("[0 /FitH 0 1]")]
+    [InlineData("[0 /FitV null 1]")]
+    [InlineData("[0 /FitH (0)]")]
+    [InlineData("[0 /FitV false]")]
+    [InlineData("[0 /FitH /zero]")]
+    [InlineData("[0 /FitV []]")]
+    [InlineData("[-1 /FitH null]")]
+    [InlineData("[0.5 /FitV 0]")]
+    [InlineData("[3 0 R /FitH null]")]
+    public async Task InvalidAxisFitTailCannotPublishPartialCount(string following)
+    {
+        var result = await Run(await Fixture(Build("dictionary", "[0 /FitH null]", following)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Empty(facts.MultipleBookmarkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("single")]
+    [InlineData("siblings")]
+    [InlineData("empty-array")]
+    [InlineData("null")]
+    [InlineData("invalid")]
+    [InlineData("unknown-action")]
+    [InlineData("cycle")]
+    [InlineData("conflict")]
+    [InlineData("bad-parent")]
+    [InlineData("no-title")]
+    [InlineData("page-link")]
+    [InlineData("open-action")]
+    public async Task AxisFitChainsKeepOutlineAndHyperlinkScopeSeparate(string scenario)
+    {
+        var result = await Run(await Fixture(Build(scenario, "[0 /FitH null]", "[0 /FitV 0]")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Empty(facts.MultipleBookmarkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Empty(facts.MultipleHyperlinkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5203").Status);
+    }
+
+    [Theory]
+    [InlineData(false, 200, 64, 100, null)]
+    [InlineData(true, 200, 64, 100, 3)]
+    [InlineData(true, 1, 64, 100, null)]
+    [InlineData(true, 200, 0, 100, null)]
+    [InlineData(true, 200, 64, 2, null)]
+    public void AxisFitNeedsIndependentEnablementAndCompleteBudget(bool enabled, int work, int depth, int links, int? expected)
+    {
+        using var stream = new MemoryStream(Build("three", "[0 /FitH null]", "[0 /FitV 0]"));
+        using var document = PdfDocument.Open(stream, new ParsingOptions { UseLenientParsing = false });
+        IToken? Resolve(IToken? value) => value is IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data)?.Data : value;
+        var item = Assert.IsType<DictionaryToken>(document.Structure.GetObject(new(8, 0))!.Data);
+        var reader = new PdfPigPackageBookmarkActionReader(Resolve, new() { MaxPdfObjects = work, MaxPdfDepth = depth, MaxPdfLinks = links },
+            CancellationToken.None, allowAxisFit: enabled);
+        Assert.Equal(expected, reader.Read(item));
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task AxisFitChainRetainsAllowanceAndCancelledFailure(int remaining, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("dictionary", "[0 /FitH null]", "[0 /FitV 0]"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfMultipleBookmarkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(expected, run.Finish(true)!.Status); Assert.Equal(remaining, run.FindingCount);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfMultipleBookmarkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status); Assert.Single(retained.Findings);
+    }
+
+    [Fact]
+    public async Task AxisFitActionChainRemainsPartialInReport()
+    {
+        var fixture = await Fixture(Build("dictionary", "[0 /FitH null]", "[0 /FitV 0]"));
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
     [InlineData("dictionary", "[0 /XYZ null null null]", "[0 /Fit]", 2)]
     [InlineData("dictionary", "[0 /Fit]", "[0 /XYZ null null 0]", 2)]
     [InlineData("three", "[0 /XYZ null null 1]", "[1 /XYZ 0 100 1.25]", 3)]
