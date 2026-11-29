@@ -167,7 +167,7 @@ internal static class FdaPdfAnnotationRule
                 if (string.IsNullOrWhiteSpace(annotation.ObjectPath) || paths[annotation.ObjectPath] != 1 ||
                     annotation.PageNumber < 1 || annotation.PageNumber > facts.Basics.PageCount ||
                     annotation.Subtype is not ("Text" or "FreeText" or "Highlight" or "Underline" or "StrikeOut" or "Squiggly" or
-                        "Stamp" or "Ink" or "Line" or "Square" or "Circle" or "Polygon" or "PolyLine" or "Caret")) continue;
+                        "Stamp" or "Ink" or "Line" or "Square" or "Circle" or "Polygon" or "PolyLine" or "Caret" or "FileAttachment" or "Sound")) continue;
                 _findings.Add(new(RuleId, CheckStatus.Fail, _rule.Severity, RuleId,
                     "A current PDF referenced outside Module 1 section 1.15 contains an identified markup annotation.",
                     location with { FieldPath = annotation.ObjectPath, Files = [new(_input.Packages.Target.SourceId, document.LogicalPath), new(_input.Packages.Target.SourceId, location.LogicalPath!)] },
@@ -183,7 +183,7 @@ internal static class FdaPdfAnnotationRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _locationsComplete && !_missingReferencedPdf && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Identified markup in current PDFs with qualified regional M1 references outside section 1.15 or actual ICH module 2-5 references is checked. Physical folders do not determine the exception, and an allowed reference does not exempt another outside reference. Links/widgets are not markup; other annotation semantics, historical/unreferenced contents and unknown ownership remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "Identified markup, including FileAttachment and Sound, in current PDFs with qualified regional M1 references outside section 1.15 or actual ICH module 2-5 references is checked. Physical folders do not determine the exception, and an allowed reference does not exempt another outside reference. Links/widgets and other non-markup types are not qualified by this check; attachment payloads, sound playback, other annotation semantics, historical/unreferenced contents and unknown ownership remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
         private void Tick() { _token.ThrowIfCancellationRequested(); if (_work-- <= 0) throw new LocationLimitException(); }
         private bool ExplicitMatches(ParsedXmlElement element, string name, string namespaceUri, string expected)

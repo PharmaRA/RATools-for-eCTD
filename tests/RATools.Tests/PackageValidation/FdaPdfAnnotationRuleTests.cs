@@ -17,6 +17,172 @@ public sealed class FdaPdfAnnotationRuleTests
     private const string RuleId = "FDA47-5055";
 
     [Theory]
+    [InlineData("cover", "FileAttachment")]
+    [InlineData("cover", "Sound")]
+    [InlineData("ich-2", "FileAttachment")]
+    [InlineData("ich-2", "Sound")]
+    public async Task AttachmentAndSoundMarkupOutsideExceptionFails(string scenario, string subtype)
+    {
+        var delivery = await Run(await Fixture(scenario, subtype));
+        var facts = Assert.Single(delivery.Pdf.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var owner = Assert.Single(delivery.Lifecycle.XmlInspections.Single().Backbones,
+            item => item.Kind == (scenario == "cover" ? BackboneKind.UsRegional : BackboneKind.Ich));
+        Assert.True(owner.ReadComplete); Assert.Equal(CheckStatus.Pass, owner.DtdStatus);
+        var check = Assert.Single(delivery.Pdf.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal(subtype, Assert.Single(check.Findings).Actual);
+    }
+
+    public static IEnumerable<object[]> AttachmentAndSoundLocations()
+    {
+        foreach (var subtype in new[] { "FileAttachment", "Sound" })
+        foreach (var scenario in new[] { "promotional", "promotional-extension", "both", "ich-2-both", "ich-3", "ich-4", "ich-5",
+            "folder-name", "delete", "history", "unreferenced", "broken-tail" })
+            yield return [subtype, scenario, scenario is "both" or "ich-2-both" or "ich-3" or "ich-4" or "ich-5" or "folder-name"
+                ? CheckStatus.Fail : CheckStatus.NotEvaluated];
+    }
+
+    [Theory]
+    [MemberData(nameof(AttachmentAndSoundLocations))]
+    public async Task AttachmentAndSoundKeepActualOwnershipAndException(string subtype, string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario, subtype); var delivery = await Run(fixture);
+        var facts = Assert.Single(delivery.Pdf.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(subtype, Assert.Single(facts.MarkupAnnotations).Subtype);
+        var check = Assert.Single(delivery.Pdf.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData("FileAttachment", "2016-09-13", false, CheckStatus.NotApplicable)]
+    [InlineData("Sound", "2016-09-13", false, CheckStatus.NotApplicable)]
+    [InlineData("FileAttachment", "2016-09-14", false, CheckStatus.Fail)]
+    [InlineData("Sound", "2016-09-14", false, CheckStatus.Fail)]
+    [InlineData("FileAttachment", null, false, CheckStatus.NotEvaluated)]
+    [InlineData("Sound", null, false, CheckStatus.NotEvaluated)]
+    [InlineData("FileAttachment", "2026-11-29", true, CheckStatus.NotEvaluated)]
+    [InlineData("Sound", "2026-11-29", true, CheckStatus.NotEvaluated)]
+    public async Task AttachmentAndSoundKeepSourceAndDate(string subtype, string? date, bool missing, CheckStatus expected)
+    {
+        var delivery = await Run(await Fixture("cover", subtype, date, missing));
+        Assert.Equal(expected, Assert.Single(delivery.Pdf.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("FileAttachment")]
+    [InlineData("Sound")]
+    public async Task AttachmentAndSoundKeepFrozenEvidenceAndOriginalOwner(string subtype)
+    {
+        var fixture = await Fixture("cover", subtype); var delivery = await Run(fixture);
+        var document = Assert.Single(delivery.Pdf.Documents);
+        foreach (var variant in new[] { "hash", "legacy", "parse", "encrypted", "page", "duplicate", "unlocated" })
+        {
+            var annotation = new PdfMarkupAnnotation(variant == "unlocated" ? "" : "page[1]/annotation[1]", variant == "page" ? 2 : 1, subtype);
+            var facts = new PackagePdfFacts(document.Facts!.Basics with { IsEncrypted = variant == "encrypted", ParseError = variant == "parse" ? "opaque" : null },
+                [], [], true, true, contentProcessing: variant == "legacy" ? PdfContentProcessingStatus.Unknown : PdfContentProcessingStatus.Processed,
+                markupAnnotations: variant == "duplicate" ? [annotation, annotation] : [annotation]);
+            var run = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, delivery.Lifecycle, fixture.Context, CancellationToken.None);
+            run.Observe(document with { Facts = facts, CapturedSha256 = variant == "hash" ? new string('0', 64) : document.CapturedSha256 }, 1);
+            Assert.Equal(CheckStatus.NotEvaluated, run.Finish(false)!.Status); Assert.Equal(0, run.FindingCount);
+        }
+        foreach (var name in new[] { "ID", "operation", "href" })
+        {
+            var lifecycle = ChangeOwnerAttribute(fixture, delivery, "outside", name, "missing");
+            var run = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, lifecycle, fixture.Context, CancellationToken.None);
+            run.Observe(document, 1);
+            Assert.Equal(CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+        }
+    }
+
+    [Theory]
+    [InlineData("FileAttachment", false)]
+    [InlineData("FileAttachment", true)]
+    [InlineData("Sound", false)]
+    [InlineData("Sound", true)]
+    public async Task AttachmentAndSoundKeepConflictIsolationAndAllowance(string subtype, bool knownFirst)
+    {
+        var fixture = await Fixture("cover", subtype); var delivery = await Run(fixture);
+        var document = Assert.Single(delivery.Pdf.Documents);
+        var duplicate = new PdfMarkupAnnotation("page[1]/annotation[1]", 1, subtype);
+        var known = new PdfMarkupAnnotation("page[1]/annotation[2]", 1, subtype);
+        var conflict = duplicate with { Subtype = "Link", PageNumber = 2 };
+        var facts = new PackagePdfFacts(document.Facts!.Basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            markupAnnotations: knownFirst ? [known, duplicate, conflict] : [duplicate, conflict, known]);
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var run = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, delivery.Lifecycle, fixture.Context, CancellationToken.None);
+            run.Observe(document with { Facts = facts }, remaining);
+            var check = run.Finish(true)!;
+            Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+            Assert.Equal(remaining, check.Findings.Count);
+            if (remaining == 1) Assert.Equal(known.ObjectPath, Assert.Single(check.Findings).Location.FieldPath);
+        }
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, delivery.Lifecycle, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document with { Facts = facts }, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+    }
+
+    [Theory]
+    [InlineData("FileAttachment", 2, CheckStatus.NotEvaluated)]
+    [InlineData("FileAttachment", 3, CheckStatus.Fail)]
+    [InlineData("Sound", 2, CheckStatus.NotEvaluated)]
+    [InlineData("Sound", 3, CheckStatus.Fail)]
+    public async Task AttachmentAndSoundKeepExactObservationBudget(string subtype, int work, CheckStatus expected)
+    {
+        var fixture = await Fixture("cover", subtype, limits: new() { MaxPdfObjects = work });
+        var delivery = await Run(fixture);
+        var file = Assert.Single(fixture.Input.Packages.Target.Manifest.Files, item => item.LogicalPath == "0001/m1/us/report.pdf");
+        var facts = new PackagePdfFacts(new PdfInspectionResult("1.4", false, false, true, true, [], false, [], PageCount: 1),
+            [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            markupAnnotations: [new("page[1]/annotation[1]", 1, subtype)]);
+        var run = new FdaPdfAnnotationRule.Inspection(fixture.Input, delivery.Files, delivery.Lifecycle, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 1);
+        Assert.Equal(expected, run.Finish(false)!.Status);
+    }
+
+    [Theory]
+    [InlineData("FileAttachment", "/P 3 0 R", 1)]
+    [InlineData("Sound", "/P 3 0 R", 1)]
+    [InlineData("FileAttachment", "/P 2 0 R", 0)]
+    [InlineData("Sound", "/P 2 0 R", 0)]
+    [InlineData("FileAttachment", "/P null", 0)]
+    [InlineData("Sound", "/P null", 0)]
+    public void AttachmentAndSoundRequireConsistentPageOwner(string subtype, string owner, int count)
+    {
+        var payload = subtype == "Sound" ? "/Sound 5 0 R" : "/FS (note.txt)";
+        using var stream = new MemoryStream(Build(subtype, "<< /Type /Annot /Subtype /" + subtype +
+            " /Rect [0 0 100 100] " + owner + " " + payload + " >>"));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(count, facts.MarkupAnnotations.Count);
+    }
+
+    [Theory]
+    [InlineData("Popup")]
+    [InlineData("Movie")]
+    [InlineData("Screen")]
+    [InlineData("PrinterMark")]
+    [InlineData("TrapNet")]
+    [InlineData("Watermark")]
+    [InlineData("3D")]
+    public async Task OtherNonMarkupTypesAreNotQualifiedByTheNewCategories(string subtype)
+    {
+        var delivery = await Run(await Fixture("cover", subtype));
+        Assert.Empty(Assert.Single(delivery.Pdf.Documents).Facts!.MarkupAnnotations);
+        var check = Assert.Single(delivery.Pdf.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -684,16 +850,18 @@ public sealed class FdaPdfAnnotationRuleTests
 
     private static byte[] Build(string subtype, string? annotation = null)
     {
-        var objects = new[] {
+        var objects = new List<string> {
             "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> " + (subtype == "none" ? "" : "/Annots [4 0 R]") + " >>",
-            annotation ?? "<< /Type /Annot /Subtype /" + subtype + " /Rect [0 0 100 100] /Contents (Test note) /Dest [3 0 R /Fit] >>"
+            annotation ?? "<< /Type /Annot /Subtype /" + subtype + " /Rect [0 0 100 100] /Contents (Test note) /Dest [3 0 R /Fit] " +
+                (subtype == "FileAttachment" ? "/FS << /Type /Filespec /F (note.txt) >>" : subtype == "Sound" ? "/Sound 5 0 R" : "") + " >>"
         };
+        if (subtype == "Sound") objects.Add("<< /Length 1 /R 8000 /C 1 /B 8 /E /Raw >>\nstream\nx\nendstream");
         var text = new StringBuilder("%PDF-1.4\n"); var offsets = new List<int>();
-        for (var index = 0; index < objects.Length; index++) { offsets.Add(Encoding.ASCII.GetByteCount(text.ToString())); text.Append(index + 1).Append(" 0 obj\n").Append(objects[index]).Append("\nendobj\n"); }
-        var xref = Encoding.ASCII.GetByteCount(text.ToString()); text.Append("xref\n0 ").Append(objects.Length + 1).Append("\n0000000000 65535 f \n");
+        for (var index = 0; index < objects.Count; index++) { offsets.Add(Encoding.ASCII.GetByteCount(text.ToString())); text.Append(index + 1).Append(" 0 obj\n").Append(objects[index]).Append("\nendobj\n"); }
+        var xref = Encoding.ASCII.GetByteCount(text.ToString()); text.Append("xref\n0 ").Append(objects.Count + 1).Append("\n0000000000 65535 f \n");
         foreach (var offset in offsets) text.Append(offset.ToString("D10", CultureInfo.InvariantCulture)).Append(" 00000 n \n");
-        text.Append("trailer\n<< /Size ").Append(objects.Length + 1).Append(" /Root 1 0 R >>\nstartxref\n").Append(xref).Append("\n%%EOF\n");
+        text.Append("trailer\n<< /Size ").Append(objects.Count + 1).Append(" /Root 1 0 R >>\nstartxref\n").Append(xref).Append("\n%%EOF\n");
         return Encoding.ASCII.GetBytes(text.ToString());
     }
 }

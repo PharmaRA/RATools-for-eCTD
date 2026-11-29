@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v62";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v63";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -311,8 +311,10 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 Count(0);
                 if (Get(annotation, "Type") is { } type && Name(type) != "Annot") return;
                 var subtype = Name(Get(annotation, "Subtype"));
+                // PDF Reference 1.7 Table 8.20: file attachments and sounds are
+                // markup too. This identifies the annotation, not payload validity.
                 if (subtype is not ("Text" or "FreeText" or "Highlight" or "Underline" or "StrikeOut" or "Squiggly" or
-                    "Stamp" or "Ink" or "Line" or "Square" or "Circle" or "Polygon" or "PolyLine" or "Caret")) return;
+                    "Stamp" or "Ink" or "Line" or "Square" or "Circle" or "Polygon" or "PolyLine" or "Caret" or "FileAttachment" or "Sound")) return;
                 if (Resolve(Get(annotation, "Rect")) is not ArrayToken { Length: 4 } rectangle) return;
                 foreach (var coordinate in rectangle.Data)
                 {
