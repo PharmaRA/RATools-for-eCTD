@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5117第五轮：FitR/FitB系列书签非继承缩放（仍Partial，主代理限定只读自审及终态核对通过）。** 5103已提交`6561df0`。依据本轮已核Adobe表8.2/8.50，追加四种书签缩放枚举，复用矩形参数校验；原枚举值、完整书签树/Filespec/冻结路径唯一性及捕获/来源/日期门槛保持，页面链接缩放不改。
+
+red六项全败，真实解析/书签前提通过后预期Fail实际NE；candidate四类 **237/237**（5117为185含新增46、PdfPig17、PDF管线23、交付12），同构建files **193/193**、navigation **287/287**（5102为119、5103为168）、hyperlink **152/152**，最终八类 **869/869、0失败/跳过**，非全仓测试。覆盖参数/null/矩形/范围拒绝、Filespec、日期、额度/取消、顺序和新类别冲突隔离；5100两处旧“缩放未知”断言随新增事实更新，不改变缺文件判断。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，QualifiedGuard=`remaining107-qualification-20261121-v3`；Evidence=`.artifacts/local-check/fda5117-fit-box-{red,candidate,files,navigation,hyperlink}-20261129`，后三组显式BuildFrom=`fda5117-fit-box-candidate-20261129/build`，精确Filter见各summary.json。红测build0/test1；候选三Build及四组test退出0。构建26/26、每组测试5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。九交付输入SHA绑定；四组程序集SHA`1a3c4181728f9c42ef288e4a7f9563c42e1555e6750328078f6871ae6ed86d0b`、manifest SHA`d02fce278b9104f8cd1e866ba6a04e4491228b2f5fb553decd6278e68c9f3f7b`一致。四组TRX SHA依次`dd4404d3fe117be3c3b5ba0b56249aaaed9ae9d483e3aee21e2ed3a229901e82`、`979cd2e9321b57d6de6e0582e1cfa4840705c01a6a7ae915bd848438857d2c56`、`7e89e21bbcc60b5220072c78c1037b195dc9566150f18af297b489f44ebe8ca9`、`ee7e5eca500f27bb50b9e439c463a836aaefbf94ad24dd18c6d3ed706a6bdc3c`。目录167条canonical SHA`88f641dcb40add4770ac2779d9baf40d972c1652c032ebc2f6c3092864aa4e7a`合同通过。证据校验副本在`backups/fda5117-fit-box-20261129/evidence/`，两轮实际构建bin/obj仅回收，三复用组无新构建。PDF-validator-v58、PdfPig-v57，file-v141不变；库存67/56/24、待完整覆盖80、原107完整27不变。下一5200/5202页面Link FitR/FitB文件/页目标独立红测，必须保留完整页树和批注身份门槛。
+
 **FDA5103第五轮：FitR/FitB系列完整书签动作链（仍Partial，主代理限定只读自审及终态核对通过）。** 5100/5102共享目标事实已提交`f1e2fa9`。本轮实际再次读取Adobe PDF Reference 1.7第648页表8.43（7890代理curl退出0，SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`），与已核表8.2/8.50共同支持完整Next字典/数组递归链中的新目的地语法。新增独立默认关闭allowBoxFit，仅书签调用开启；页面链接调用保持关闭。FitR四有限数值及正宽高，FitB无参数，FitBH/FitBV一个有限数值/null；原完整链遍历、预算、冲突和身份门槛不改。
 
 red五项全败，解析/书签前提通过后预期Fail实际NE；candidate单类 **168/168**（新增44），同构建consumers四类 **180/180**（页面链接动作128、PdfPig17、PDF管线23、交付12），最终五类 **348/348、0失败/跳过**。覆盖链首/尾、字典/数组/三动作/嵌套/间接Next、错误尾部/null/退化矩形、独立开关、工作/深度/链接预算、书签/页面/打开动作隔离、额度、取消和Partial报告。主代理限定只读自审通过，无子代理。

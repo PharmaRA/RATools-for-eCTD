@@ -17,6 +17,131 @@ public sealed class FdaPdfBookmarkZoomRuleTests
     private const string RuleId = "FDA47-5117";
 
     [Theory]
+    [InlineData("[0 /FitR -10 -20 100 200]", "bookmark", "FitRectangle")]
+    [InlineData("[0 /FitB]", "bookmark", "FitBoundingBox")]
+    [InlineData("[0 /FitBH null]", "bookmark", "FitBoundingWidth")]
+    [InlineData("[0 /FitBV 100]", "bookmark", "FitBoundingHeight")]
+    [InlineData("[0 /FitR 0 0 100 100]", "file-dictionary", "FitRectangle")]
+    [InlineData("[0 /FitBV null]", "file-dictionary", "FitBoundingHeight")]
+    public async Task BoxFitBookmarkDoesNotInheritMagnification(string destination, string scenario, string actual)
+    {
+        var result = await Run(await Fixture(Build(destination, scenario)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.True(facts.Basics.HasBookmarks);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal("outline[1]/A/D", finding.Location.FieldPath);
+        Assert.Equal(actual, finding.Actual);
+        Assert.Equal(ValidationSeverity.Warning, finding.Severity);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitR null 0 100 100]", "bookmark")]
+    [InlineData("[0 /FitR 0 null 100 100]", "bookmark")]
+    [InlineData("[0 /FitR 0 0 null 100]", "bookmark")]
+    [InlineData("[0 /FitR 0 0 100 null]", "bookmark")]
+    [InlineData("[0 /FitR 0 0 100]", "bookmark")]
+    [InlineData("[0 /FitR 0 0 100 100 1]", "bookmark")]
+    [InlineData("[0 /FitR 0 0 0 100]", "bookmark")]
+    [InlineData("[0 /FitR 100 0 0 100]", "bookmark")]
+    [InlineData("[0 /FitR 0 100 100 0]", "bookmark")]
+    [InlineData("[0 /FitR (0) 0 100 100]", "bookmark")]
+    [InlineData("[0 /FitB 0]", "bookmark")]
+    [InlineData("[0 /FitBH]", "bookmark")]
+    [InlineData("[0 /FitBV null 1]", "bookmark")]
+    [InlineData("[0 /FitBH (0)]", "bookmark")]
+    [InlineData("[0 /FitBV false]", "bookmark")]
+    [InlineData("[-1 /FitB]", "bookmark")]
+    [InlineData("[0.5 /FitBH null]", "bookmark")]
+    [InlineData("[3 0 R /FitB]", "internal")]
+    [InlineData("[0 /FitB]", "next-action")]
+    [InlineData("[0 /FitR 0 0 100 100]", "conflict")]
+    [InlineData("[0 /FitBH null]", "bad-parent")]
+    [InlineData("[0 /FitBV 0]", "wrong-type")]
+    [InlineData("[0 /FitB]", "no-file")]
+    [InlineData("[0 /FitBH null]", "page-link")]
+    [InlineData("[0 /FitBV null]", "open-action")]
+    public async Task BoxFitKeepsParametersAndBookmarkIdentity(string destination, string scenario)
+    {
+        var result = await Run(await Fixture(Build(destination, scenario)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Empty(facts.NonInheritingBookmarkZooms);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5217").Status);
+    }
+
+    [Theory]
+    [InlineData("<< /F (target.pdf) /UF (other.pdf) >>")]
+    [InlineData("<< /F (target.pdf) /FS /URL >>")]
+    [InlineData("<< /F (target.pdf) /EF << >> >>")]
+    [InlineData("<< /F (target.pdf) /DOS (target.pdf) >>")]
+    public async Task BoxFitKeepsFileSpecificationQualification(string specification)
+    {
+        var result = await Run(await Fixture(Build("[0 /FitB]", specification: specification)));
+        Assert.Empty(Assert.Single(result.Documents).Facts!.NonInheritingBookmarkZooms);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("2016-09-20", CheckStatus.NotEvaluated)]
+    [InlineData("2016-09-21", CheckStatus.Fail)]
+    [InlineData(null, CheckStatus.NotEvaluated)]
+    public async Task BoxFitKeepsDateQualifiedPartialReport(string? date, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("[0 /FitR 0 0 100 100]"), date);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitR 0 0 100 100]")]
+    [InlineData("[0 /FitB]")]
+    [InlineData("[0 /FitBH null]")]
+    [InlineData("[0 /FitBV null]")]
+    public async Task BoxFitKeepsAllowanceAndCancelledFailure(string destination)
+    {
+        var fixture = await Fixture(Build(destination));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var run = new FdaPdfBookmarkZoomRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            run.Observe(document, remaining);
+            Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+            Assert.Equal(remaining, run.FindingCount);
+        }
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfBookmarkZoomRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status); Assert.Single(retained.Findings);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ConflictingBoxKindsKeepAnIndependentBookmark(bool reverse, bool independent)
+    {
+        var fixture = await Fixture(Build("[0 /FitB]"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var zooms = new List<PdfBookmarkZoom> { new("outline[1]/A/D", PdfBookmarkZoomKind.FitBoundingBox),
+            new("outline[1]/A/D", PdfBookmarkZoomKind.FitRectangle) };
+        if (independent) zooms.Add(new("outline[2]/A/D", PdfBookmarkZoomKind.FitBoundingHeight));
+        if (reverse) zooms.Reverse();
+        var facts = new PackagePdfFacts(document.Facts!.Basics, [], [], true, true,
+            contentProcessing: PdfContentProcessingStatus.Processed, nonInheritingBookmarkZooms: zooms);
+        var run = new FdaPdfBookmarkZoomRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document with { Facts = facts }, 1);
+        Assert.Equal(independent ? CheckStatus.Fail : CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+        Assert.Equal(independent ? 1 : 0, run.FindingCount);
+        if (independent) Assert.Equal("outline[2]/A/D", Assert.Single(run.Finish(false)!.Findings).Location.FieldPath);
+    }
+
+    [Theory]
     [InlineData("[0 /FitH 0]", "bookmark", "FitWidth")]
     [InlineData("[0 /FitH null]", "bookmark", "FitWidth")]
     [InlineData("[0 /FitV -10]", "bookmark", "FitHeight")]
@@ -55,8 +180,8 @@ public sealed class FdaPdfBookmarkZoomRuleTests
     [InlineData("[0 /FitV null]", "no-file")]
     [InlineData("[0 /FitH 0]", "page-link")]
     [InlineData("[0 /FitV 0]", "open-action")]
-    [InlineData("[0 /FitBH null]", "bookmark")]
-    [InlineData("[0 /FitBV null]", "bookmark")]
+    [InlineData("[0 /FitBH]", "bookmark")]
+    [InlineData("[0 /FitBV]", "bookmark")]
     public async Task AxisFitKeepsParameterIdentityAndScopeBoundaries(string destination, string scenario)
     {
         var result = await Run(await Fixture(Build(destination, scenario)));

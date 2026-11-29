@@ -30,7 +30,7 @@ public sealed record PdfBookmarkActionCount(string ObjectPath, int Count);
 public enum PdfExternalBookmarkKind { Unknown, Web, Email }
 public sealed record PdfExternalBookmark(string ObjectPath, PdfExternalBookmarkKind Kind);
 public sealed record PdfInactiveBookmark(string ObjectPath);
-public enum PdfBookmarkZoomKind { Unknown, FitPage, FixedFactor, FitWidth, FitHeight }
+public enum PdfBookmarkZoomKind { Unknown, FitPage, FixedFactor, FitWidth, FitHeight, FitRectangle, FitBoundingBox, FitBoundingWidth, FitBoundingHeight }
 public sealed record PdfBookmarkZoom(string ObjectPath, PdfBookmarkZoomKind Kind);
 public sealed record PdfHyperlinkFileTarget(string ObjectPath, int PageNumber, string FileSpecification, long? ZeroBasedPageIndex = null);
 public sealed record PdfHyperlinkActionCount(string ObjectPath, int PageNumber, int Count);
