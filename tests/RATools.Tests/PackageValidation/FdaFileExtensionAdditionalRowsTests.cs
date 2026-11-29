@@ -4,6 +4,36 @@ namespace RATools.Tests.PackageValidation;
 
 public sealed class FdaFileExtensionAdditionalRowsTests
 {
+    [Theory]
+    [InlineData("css", 2, CheckStatus.Fail)]
+    [InlineData("css", 3, CheckStatus.Fail)]
+    [InlineData("css", 4, CheckStatus.Pass)]
+    [InlineData("css", 5, CheckStatus.Pass)]
+    [InlineData("xsd", 2, CheckStatus.Fail)]
+    [InlineData("xsd", 3, CheckStatus.Fail)]
+    [InlineData("xsd", 4, CheckStatus.Pass)]
+    [InlineData("xsd", 5, CheckStatus.Pass)]
+    public async Task CssAndXsdFollowTheirExplicitModuleLocations(string extension, int module, CheckStatus expected)
+    {
+        var heading = Heading(module); var name = "same." + extension;
+        var result = await FdaExtraneousLeafPathRulesTests.Inspect("new", name, null, date: "2025-08-20", contentModule: heading, capturedName: name);
+        var index = Assert.Single(Assert.Single(result.Lifecycle.XmlInspections).Backbones, item => item.LogicalPath == "0001/index.xml");
+        Assert.True(index.ReadComplete);
+        Assert.Equal(CheckStatus.Pass, index.DtdStatus);
+        var check = Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1255");
+        Assert.Equal(expected, check.Status);
+        if (expected == CheckStatus.Fail)
+        {
+            var finding = Assert.Single(check.Findings);
+            Assert.Equal(ValidationSeverity.Warning, finding.Severity);
+            Assert.Contains(heading, finding.Location.NodePath);
+            Assert.Equal(name, finding.Actual);
+        }
+        else Assert.Empty(check.Findings);
+        Assert.Equal(expected == CheckStatus.Pass ? CheckStatus.NotEvaluated : expected,
+            Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == "FDA47-1255").CheckStatus);
+    }
+
     public static IEnumerable<object[]> Rows()
     {
         foreach (var extension in new[] { "svg", "rmd", "json", "cas", "dat" })
@@ -33,6 +63,24 @@ public sealed class FdaFileExtensionAdditionalRowsTests
     }
 
     [Theory]
+    [InlineData("same.CSS", "same.CSS", "valid", "2025-08-20", 2, CheckStatus.Fail)]
+    [InlineData("same.XSD", "same.XSD", "valid", "2025-08-20", 5, CheckStatus.Pass)]
+    [InlineData("same.%63ss", "same.css", "valid", "2025-08-20", 3, CheckStatus.Fail)]
+    [InlineData("same.xsd#part", "same.xsd", "valid", "2025-08-20", 3, CheckStatus.Fail)]
+    [InlineData("same.css?query", "same.css", "valid", "2025-08-20", 3, CheckStatus.NotEvaluated)]
+    [InlineData("same.xsd", null, "valid", "2025-08-20", 3, CheckStatus.NotEvaluated)]
+    [InlineData("same.css", "same.css", "missing-format-source", "2025-08-20", 3, CheckStatus.NotEvaluated)]
+    [InlineData("same.xsd", "same.xsd", "missing-source", "2025-08-20", 3, CheckStatus.NotEvaluated)]
+    [InlineData("same.css", "same.css", "truncated", "2025-08-20", 3, CheckStatus.NotEvaluated)]
+    [InlineData("same.xsd", "same.xsd", "budget", "2025-08-20", 3, CheckStatus.NotEvaluated)]
+    [InlineData("same.css", "same.css", "valid", "2025-08-19", 3, CheckStatus.NotEvaluated)]
+    [InlineData("same.xsd", "same.xsd", "valid", null, 3, CheckStatus.NotEvaluated)]
+    [InlineData("m4/same.css", "m4/same.css", "valid", "2025-08-20", 3, CheckStatus.Fail)]
+    [InlineData("m3/same.xsd", "m3/same.xsd", "valid", "2025-08-20", 4, CheckStatus.Pass)]
+    [InlineData("same.xsl", "same.xsl", "valid", "2025-08-20", 4, CheckStatus.NotEvaluated)]
+    [InlineData("same.xml", "same.xml", "valid", "2025-08-20", 4, CheckStatus.NotEvaluated)]
+    [InlineData("same.htm", "same.htm", "valid", "2025-08-20", 5, CheckStatus.NotEvaluated)]
+    [InlineData("same.gif", "same.gif", "valid", "2025-08-20", 2, CheckStatus.NotEvaluated)]
     [InlineData("same.JSON", "same.JSON", "valid", "2025-08-20", 3, CheckStatus.Fail)]
     [InlineData("same.%6ason", "same.json", "valid", "2025-08-20", 3, CheckStatus.Fail)]
     [InlineData("same.json#part", "same.json", "valid", "2025-08-20", 3, CheckStatus.Fail)]

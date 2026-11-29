@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1255第五轮：CSS/XSD明确模块许可（仍Partial，主代理限定只读自审及终态核对通过）。** 前次5110取消边界已提交`5f27857`。按序保留5/6/7、1038、1085、1102、1119/1130、1154及1238现有业务/规范依赖，不重复已完成修复。本轮只读核对固定`official-sources/2026-11-09/fda-file-formats.pdf`第3–7页，SHA`8d5b4f2ef220c16324d83e44cc50595e087ccd44d1db42ebcca4084976abae6b`；第4页CSS允许M1.15/M4–M5，第5页XSD允许M1/M4–M5，故在现有ICH模块分支新增二者M4–M5许可、M2/M3违规。区域许可、其他带用途条件的格式、内容格式验证及归档副本不在本项资格内。
+
+首red八项失败于新测试误假定仅一个骨架（实际ICH和区域各一），不是业务红灯；仅修测试为精确`0001/index.xml`，red2八项均通过完整/DTD前提后实际NE、预期四Fail四Pass。candidate七类 **272/272、0失败/跳过**（原格式13、附加行63含新增26、绑定64、XML42、区域50、文件28、交付12）。覆盖大小写、编码路径、片段/查询、缺文件/来源、日期、截断、预算、物理目录与实际模块相反及XSL/XML/HTM/GIF未资格对照；Partial报告不因局部Pass而升级。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1255-rows-css-xsd-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。8交付/直接依赖输入SHA绑定；manifest SHA`fbf9c6cfa8ec57c95dd918fcc64eac051594f00af7acab25d6f8d1550c812eac`、TRX SHA`b5c80579805162a4b83d7f91e337d5134227a660a319ca802260fa864e8b6c45`；目录167条canonical SHA`f134b3c9281aee8ff3c1fef2b0f4be1696c23ee207867a5f0e78494deaedf2fc`独立合同通过。三轮证据及校验副本位于`.artifacts/local-check/fda1255-rows-css-xsd-*-20261129`和`backups/fda1255-css-xsd-20261129/evidence/`，bin/obj仅回收。file-v137，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。下一1357引用叶的原始ID/operation/href证据门槛先红测，类别规范、duration及恢复STF范围不变。
+
 **FDA5110第五轮：共享书签解析回调取消边界（仍Partial，主代理限定只读自审及终态核对通过）。** 路径唯一性已提交`e24a587`。`PdfPigPackageBookmarkReader.Resolve`在回调正常返回后立即检查取消，避免null或未解析对象触发提前未知返回；原Tick次数、普通异常/局部限额未知、输入变化和直接取消传播语义保持。未修改任何书签业务判据。
 
 red两项全部失败，回调取消后分别返回null/原始间接引用均未抛OperationCanceledException；candidate六类 **294/294**（5110为94含新增4、5105为94、5115为54、PdfPig17、PDF管线23、交付12），consumers复用同一构建五类 **449/449**（5100为111、5101为58、5102为93、5103为89、5117为98）。共11类 **743/743、0失败/跳过**，两个未取消对照保持无证据；未将两组计成一次全仓测试。主代理限定只读自审通过，无子代理。

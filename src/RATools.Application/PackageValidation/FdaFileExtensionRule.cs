@@ -128,6 +128,7 @@ internal static class FdaFileExtensionRule
             {
                 ".pdf" or ".jpg" or ".jpeg" or ".png" => true,
                 ".txt" or ".xls" or ".xlsx" or ".xpt" or ".r" or ".sas" or ".svg" => module >= 3,
+                ".css" or ".xsd" => module >= 4,
                 ".rmd" or ".json" or ".cas" or ".dat" => module == 5,
                 ".sdf" => module == 3,
                 _ => null
