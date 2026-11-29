@@ -93,14 +93,14 @@ internal static class FdaTextLengthRule
             {
                 if (findings.Count >= remaining) return;
                 findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
-                    "The retained leaf title or explicit keywords value already exceeds 512 characters (printable ASCII or basic CJK).",
+                    "The retained leaf title or explicit keywords value already exceeds 512 characters (printable ASCII, basic CJK or precomposed Hangul).",
                     location with { Files = [new(target.SourceId, document.LogicalPath)] }, Expected: "At most 512 characters",
-                    Actual: length.ToString(CultureInfo.InvariantCulture) + " characters (printable ASCII or basic CJK)",
+                    Actual: length.ToString(CultureInfo.InvariantCulture) + " characters (printable ASCII, basic CJK or precomposed Hangul)",
                     RecommendedAction: "Review future title and keyword naming conventions. This check does not truncate or rewrite the submitted value."));
             }
         }
         yield return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : CheckStatus.NotEvaluated,
-            "Only overlength current leaf titles and explicit keywords composed of printable ASCII or basic CJK (U+4E00-U+9FFF) are qualified. These values have equal UTF-16, scalar and grapheme counts. Retained overlength evidence survives incomplete reading; other Unicode counting, other text scopes and complete compliance remain unqualified. No Pass is emitted.", findings);
+            "Only overlength current leaf titles and explicit keywords composed of printable ASCII, basic CJK (U+4E00-U+9FFF) or precomposed Hangul syllables (U+AC00-U+D7A3) are qualified. These values have equal UTF-16, scalar and grapheme counts. No normalization is performed. Retained overlength evidence survives incomplete reading; decomposed Jamo, other Unicode counting, other text scopes and complete compliance remain unqualified. No Pass is emitted.", findings);
     }
 
     private static ParsedXmlAttributeValue? UniqueKeywords(ParsedXmlElement element, ref int work, CancellationToken token)
@@ -124,7 +124,9 @@ internal static class FdaTextLengthRule
         {
             token.ThrowIfCancellationRequested();
             characters--;
-            if (character is not (>= ' ' and <= '~') and not (>= '\u4e00' and <= '\u9fff')) return false;
+            // UAX #29 revision 47 GB6-GB8/GB999: adjacent precomposed LV/LVT syllables
+            // break independently; Jamo and combining/format characters remain excluded.
+            if (character is not (>= ' ' and <= '~') and not (>= '\u4e00' and <= '\u9fff') and not (>= '\uac00' and <= '\ud7a3')) return false;
         }
         return true;
     }

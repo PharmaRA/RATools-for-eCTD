@@ -90,6 +90,61 @@ public sealed class FdaTextLengthBindingTests
     }
 
     [Theory]
+    [InlineData(512, 10, 0)]
+    [InlineData(513, 10, 1)]
+    [InlineData(1025, 10, 1)]
+    [InlineData(1026, 10, 2)]
+    [InlineData(1026, 1, 1)]
+    [InlineData(1026, 0, 0)]
+    public async Task HangulSharesCharacterAndFindingBudgets(long characters, int remaining, int count)
+    {
+        var fixture = await Fixture("both", characters, new string('\uac00', 513));
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, remaining, CancellationToken.None));
+        Assert.Equal(count, check.Findings.Count);
+        Assert.Equal(count > 0 ? CheckStatus.Fail : CheckStatus.NotEvaluated, check.Status);
+    }
+
+    [Theory]
+    [InlineData("keywords", CheckStatus.Fail)]
+    [InlineData("default-keywords", CheckStatus.NotEvaluated)]
+    [InlineData("missing-explicit", CheckStatus.NotEvaluated)]
+    [InlineData("unknown-keywords", CheckStatus.Fail)]
+    public async Task HangulKeepsRawEvidenceAndIndependentTitle(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario, value: new string('\ud7a3', 513));
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+        if (scenario == "unknown-keywords") Assert.Equal("title", Assert.Single(check.Findings).Location.FieldPath);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DuplicateHangulKeywordsDoNotConsumeIndependentTitleBudget(bool reverse)
+    {
+        var fixture = await Fixture("both", characters: 513, value: new string('\uac00', 513), duplicateKeywords: "Short", reverseAttributes: reverse);
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("title", Assert.Single(check.Findings).Location.FieldPath);
+    }
+
+    [Fact]
+    public async Task CompletePrecomposedHangulRangeHasEqualCountsAndDoesNotChangeCancellation()
+    {
+        var value = new string(Enumerable.Range(0xac00, 0xd7a3 - 0xac00 + 1).Select(code => (char)code).ToArray());
+        Assert.Equal(11172, value.Length);
+        Assert.Equal(value.Length, value.EnumerateRunes().Count());
+        Assert.Equal(value.Length, new System.Globalization.StringInfo(value).LengthInTextElements);
+        var fixture = await Fixture("valid", value: value);
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.StartsWith("11172 characters", Assert.Single(check.Findings).Actual);
+        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, cancellation.Token).ToArray());
+    }
+
+    [Theory]
     [InlineData("keywords", CheckStatus.Fail)]
     [InlineData("default-keywords", CheckStatus.NotEvaluated)]
     [InlineData("missing-explicit", CheckStatus.NotEvaluated)]

@@ -6,6 +6,124 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaTextLengthRuleTests
 {
     [Theory]
+    [InlineData("title", "\uac00")]
+    [InlineData("keywords", "\uac00")]
+    [InlineData("title", "\ud7a3")]
+    [InlineData("keywords", "\ud7a3")]
+    [InlineData("title", "A文\uac00\uac01\ud7a3")]
+    [InlineData("keywords", "A文\uac00\uac01\ud7a3")]
+    public async Task PrecomposedHangulOverlengthUsesEqualCharacterCounts(string field, string pattern)
+    {
+        var value = string.Concat(Enumerable.Repeat(pattern, 513))[..513];
+        Assert.Equal(513, value.Length);
+        Assert.Equal(513, value.EnumerateRunes().Count());
+        Assert.Equal(513, new System.Globalization.StringInfo(value).LengthInTextElements);
+        var result = await FdaExtraneousLeafPathRulesTests.Inspect("new", "m1/us/us-regional.xml", null, editIndex: xml =>
+        {
+            var leaf = xml.Descendants("leaf").Single();
+            if (field == "title") leaf.Element("title")!.Value = value;
+            else leaf.SetAttributeValue("keywords", value);
+        });
+        var index = Assert.Single(Assert.Single(result.Lifecycle.XmlInspections).Backbones, item => item.LogicalPath == "0001/index.xml");
+        Assert.True(index.ReadComplete);
+        Assert.Equal(value, field == "title" ? Assert.Single(index.Elements, item => item.LocalName == "title").Text :
+            Assert.Single(index.Elements, item => item.LocalName == "leaf").Attributes["keywords"].ExplicitValue);
+        var check = Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1500");
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal(field == "title" ? "title" : "@keywords", finding.Location.FieldPath);
+        Assert.Equal("0001/index.xml", finding.Location.LogicalPath);
+        Assert.Equal(ValidationSeverity.Info, finding.Severity);
+    }
+
+    [Theory]
+    [InlineData("title", 512, false, CheckStatus.NotEvaluated)]
+    [InlineData("title", 513, false, CheckStatus.Fail)]
+    [InlineData("keywords", 512, false, CheckStatus.NotEvaluated)]
+    [InlineData("keywords", 513, false, CheckStatus.Fail)]
+    [InlineData("title", 512, true, CheckStatus.NotEvaluated)]
+    [InlineData("title", 513, true, CheckStatus.Fail)]
+    [InlineData("keywords", 512, true, CheckStatus.NotEvaluated)]
+    [InlineData("keywords", 513, true, CheckStatus.Fail)]
+    public async Task HangulBoundaryKeepsRegionalLocationAndEntityValue(string field, int length, bool regional, CheckStatus expected)
+    {
+        var value = new string('\uac01', length);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(value) > 1024);
+        var result = await FdaExtraneousLeafPathRulesTests.Inspect("new", "m1/us/us-regional.xml", null,
+            editIndex: regional ? null : xml =>
+            {
+                var leaf = xml.Descendants("leaf").Single();
+                if (field == "title") leaf.Element("title")!.Value = value;
+                else leaf.SetAttributeValue("keywords", value);
+            },
+            editIndexText: regional ? null : xml => xml.Replace(value, string.Concat(Enumerable.Repeat("&#xAC01;", length)), StringComparison.Ordinal),
+            editRegional: regional ? xml => xml.Descendants("form").First().Add(new XElement("leaf", new XAttribute("ID", "hangul-content"),
+                new XAttribute("operation", "new"), field == "keywords" ? new XAttribute("keywords", value) : null,
+                new XElement("title", field == "title" ? value : "Short"))) : null);
+        var path = regional ? "0001/m1/us/us-regional.xml" : "0001/index.xml";
+        var document = Assert.Single(Assert.Single(result.Lifecycle.XmlInspections).Backbones, item => item.LogicalPath == path);
+        Assert.True(document.ReadComplete);
+        Assert.Equal(value, field == "title" ? Assert.Single(document.Elements, item => item.LocalName == "title").Text :
+            Assert.Single(document.Elements, item => item.LocalName == "leaf").Attributes["keywords"].ExplicitValue);
+        var check = Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1500");
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+        if (check.Findings.Count > 0)
+        {
+            var finding = Assert.Single(check.Findings);
+            Assert.Equal(path, finding.Location.LogicalPath);
+            Assert.Equal(field == "title" ? "title" : "@keywords", finding.Location.FieldPath);
+            Assert.Equal("513 characters (printable ASCII, basic CJK or precomposed Hangul)", finding.Actual);
+        }
+        Assert.NotEqual(CheckStatus.Pass, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == "FDA47-1500").CheckStatus);
+    }
+
+    [Theory]
+    [InlineData("\uabff")]
+    [InlineData("\ud7a4")]
+    [InlineData("\u1100\u1161")]
+    [InlineData("\u11a8")]
+    [InlineData("\ua960")]
+    [InlineData("\ud7b0")]
+    [InlineData("\u0301")]
+    [InlineData("\ufe0f")]
+    [InlineData("\u200d")]
+    [InlineData("\U00020000")]
+    public async Task HangulDoesNotNormalizeOrBorrowUnsupportedSuffixCounts(string suffix)
+    {
+        var value = new string('\uac00', 513) + suffix;
+        var result = await FdaExtraneousLeafPathRulesTests.Inspect("new", "m1/us/us-regional.xml", null, editIndex: xml =>
+        {
+            var leaf = xml.Descendants("leaf").Single();
+            leaf.Element("title")!.Value = value;
+            leaf.SetAttributeValue("keywords", value);
+        });
+        var index = Assert.Single(Assert.Single(result.Lifecycle.XmlInspections).Backbones, item => item.LogicalPath == "0001/index.xml");
+        Assert.True(index.ReadComplete);
+        Assert.Equal(value, Assert.Single(index.Elements, item => item.LocalName == "title").Text);
+        Assert.Equal(value, Assert.Single(index.Elements, item => item.LocalName == "leaf").Attributes["keywords"].ExplicitValue);
+        var check = Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1500");
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData(512, CheckStatus.NotEvaluated)]
+    [InlineData(513, CheckStatus.Fail)]
+    public async Task HangulTruncatedTitleUsesOnlyRetainedText(int length, CheckStatus expected)
+    {
+        var value = new string('\ud7a3', length);
+        var result = await FdaExtraneousLeafPathRulesTests.Inspect("new", "m1/us/us-regional.xml", null,
+            editIndex: xml => xml.Descendants("leaf").Single().Element("title")!.Value = value,
+            editIndexText: xml => xml[..(xml.IndexOf(value, StringComparison.Ordinal) + value.Length)] + "<");
+        var index = Assert.Single(Assert.Single(result.Lifecycle.XmlInspections).Backbones, item => item.LogicalPath == "0001/index.xml");
+        Assert.False(index.ReadComplete);
+        Assert.Equal(value, Assert.Single(index.Elements, item => item.LocalName == "title").Text);
+        Assert.Equal(expected, Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1500").Status);
+    }
+
+    [Theory]
     [InlineData("\u4dff", CheckStatus.NotEvaluated)]
     [InlineData("\u4e00", CheckStatus.Fail)]
     [InlineData("\u9fff", CheckStatus.Fail)]
@@ -113,7 +231,7 @@ public sealed class FdaTextLengthRuleTests
         {
             var finding = Assert.Single(check.Findings);
             Assert.Equal(field == "title" ? "title" : "@keywords", finding.Location.FieldPath);
-            Assert.Equal("513 characters (printable ASCII or basic CJK)", finding.Actual);
+            Assert.Equal("513 characters (printable ASCII, basic CJK or precomposed Hangul)", finding.Actual);
         }
         else Assert.Empty(check.Findings);
         Assert.NotEqual(CheckStatus.Pass, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == "FDA47-1500").CheckStatus);
@@ -230,7 +348,7 @@ public sealed class FdaTextLengthRuleTests
             Assert.Equal(field == "title" ? "title" : "@keywords", finding.Location.FieldPath);
             Assert.Equal("0001/index.xml", finding.Location.LogicalPath);
             Assert.Equal("regional", finding.Location.LeafId);
-            Assert.Equal("513 characters (printable ASCII or basic CJK)", finding.Actual);
+            Assert.Equal("513 characters (printable ASCII, basic CJK or precomposed Hangul)", finding.Actual);
         }
         else Assert.Empty(check.Findings);
     }
