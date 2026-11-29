@@ -26,15 +26,38 @@ internal static class FdaStfRequiredCategoryRule
         var requirements = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var duration = new HashSet<string>(StringComparer.Ordinal);
         var paths = stfs.Documents.Select(document => document.LogicalPath).ToHashSet(StringComparer.Ordinal);
+        var ownerWork = target.Limits.MaxXmlNodes;
         foreach (var index in xml.Backbones.Where(document => document.Kind == BackboneKind.Ich))
         {
             token.ThrowIfCancellationRequested();
+            if (ownerWork < 0) { incomplete = true; break; }
             if (!index.ReadComplete || index.DtdStatus != CheckStatus.Pass) { incomplete = true; continue; }
-            var elements = index.Elements.ToDictionary(element => element.NodePath, StringComparer.Ordinal);
+            var elements = new Dictionary<string, ParsedXmlElement>(StringComparer.Ordinal);
+            var leafPaths = new Dictionary<string, int>(StringComparer.Ordinal);
+            var unique = true;
+            foreach (var element in index.Elements)
+            {
+                token.ThrowIfCancellationRequested();
+                if (ownerWork-- <= 0) { unique = false; break; }
+                unique &= elements.TryAdd(element.NodePath, element);
+            }
+            if (ownerWork < 0) { incomplete = true; break; }
             foreach (var leaf in index.Leaves)
             {
                 token.ThrowIfCancellationRequested();
-                if (leaf.Operation == "delete" || leaf.IsRegionalReference) continue;
+                if (ownerWork-- <= 0) { unique = false; break; }
+                leafPaths[leaf.NodePath] = leafPaths.GetValueOrDefault(leaf.NodePath) + 1;
+            }
+            if (ownerWork < 0) { incomplete = true; break; }
+            if (!unique) { incomplete = true; continue; }
+            foreach (var leaf in index.Leaves)
+            {
+                token.ThrowIfCancellationRequested();
+                if (ownerWork-- <= 0) { incomplete = true; break; }
+                if (leaf.IsRegionalReference) continue;
+                if (leafPaths[leaf.NodePath] != 1 || !QualifiedOwner(leaf, index.LogicalPath, elements, ref ownerWork, token))
+                { incomplete = true; continue; }
+                if (leaf.Operation == "delete") continue;
                 if (leaf.Operation is not ("new" or "replace" or "append") || leaf.Href is null) { incomplete = true; continue; }
                 PackageReference reference;
                 try { reference = PackageLogicalPath.ResolveReference(index.LogicalPath, leaf.Href); }
@@ -99,6 +122,31 @@ internal static class FdaStfRequiredCategoryRule
     }
 
     private static bool Plain(ParsedXmlElement element, string name) => element.LocalName == name && element.NamespaceUri.Length == 0;
+
+    private static bool QualifiedOwner(ParsedPackageLeaf leaf, string path, Dictionary<string, ParsedXmlElement> elements,
+        ref int work, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(leaf.Id) || leaf.Location.LogicalPath != path || leaf.Location.NodePath != leaf.NodePath ||
+            leaf.Location.LeafId != leaf.Id || !elements.TryGetValue(leaf.NodePath, out var element) || !Plain(element, "leaf") ||
+            element.ParentPath != leaf.ParentNodePath || element.Location.LogicalPath != path || element.Location.NodePath != leaf.NodePath) return false;
+        ParsedXmlAttributeValue? id = null, operation = null, href = null;
+        foreach (var attribute in element.Attributes.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (work-- <= 0) return false;
+            if (attribute.LocalName == "ID" && attribute.NamespaceUri.Length == 0)
+            { if (id is not null) return false; id = attribute; }
+            if (attribute.LocalName == "operation" && attribute.NamespaceUri.Length == 0)
+            { if (operation is not null) return false; operation = attribute; }
+            if (attribute.LocalName == "href" && attribute.NamespaceUri == "http://www.w3c.org/1999/xlink")
+            { if (href is not null) return false; href = attribute; }
+        }
+        return Original(id, leaf.Id) && Original(operation, leaf.Operation) &&
+            (leaf.Operation == "delete" || !string.IsNullOrWhiteSpace(leaf.Href) && Original(href, leaf.Href));
+
+        static bool Original(ParsedXmlAttributeValue? attribute, string? value) =>
+            attribute is { IsDefault: false, ExplicitValue: not null } && attribute.Value == value && attribute.ExplicitValue == attribute.Value;
+    }
 
     internal static string? QualifiedHeading(ParsedPackageLeaf leaf, Dictionary<string, ParsedXmlElement> elements,
         PackageStandardsContext context, CancellationToken token)

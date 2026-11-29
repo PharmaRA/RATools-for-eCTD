@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1357第四轮：STF类别要求的引用叶原始证据（仍Partial，主代理限定只读自审及终态核对通过）。** 1255已提交`e2038d8`，1314/1344其他范围无新资格依赖保留。本项对类别要求来源增加完整有界元素/叶索引、唯一叶路径、元素/叶定位一致及展开名称唯一的非默认原始ID/operation/href一致门槛。有效delete排除仍无需href；同名异命名空间不混入，重复默认属性也不授权。章节并集、类别内容及duration政策不改。
+
+red六项1过5败，有效引用对照通过，原始属性缺失/规范化冲突及定位错位误Fail；candidate实际六类 **203/203、0失败/跳过**（STF类别67含新增35、heading22、绑定32、XML42、文件28、交付12）。筛选误写不存在的`PackageInspectionInterruptionTests`，未执行该分支，不计作七类或新增中断测试。覆盖三属性默认/重复/同名异命名空间、别名前缀、派生ID/父项/位置、重复叶/元素、独立引用前后顺序、零/一条finding额度和owner工作精确边界。限定自审发现预算耗尽不应丢先前合格要求，候选前修成保留并补“已知在前、后续耗尽”测试；原有heading/类别政策保持。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1357-binding-stf-owner-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，实际Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。8交付/直接依赖输入SHA绑定；manifest SHA`30918c671847b6c7d4ea4d2824dfed50749a4c8b00a9722d4304c9cdcedb0503`、TRX SHA`74d4c1ee375f3c08e6599a1ed729e662859230143af8e960c8637735baa87ee5`；目录167条canonical SHA`3ce5dbecbac024b189436437412893fa6542d8a46f7c52161f6e683e96b7d9a7`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1357-binding-stf-owner-*-20261129`和`backups/fda1357-stf-owner-20261129/evidence/`，bin/obj仅回收。file-v138，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。恢复STF类别、duration及区域业务资格仍留队；下一按序1362/1368剩余范围，不重开已完成修复。
+
 **FDA1255第五轮：CSS/XSD明确模块许可（仍Partial，主代理限定只读自审及终态核对通过）。** 前次5110取消边界已提交`5f27857`。按序保留5/6/7、1038、1085、1102、1119/1130、1154及1238现有业务/规范依赖，不重复已完成修复。本轮只读核对固定`official-sources/2026-11-09/fda-file-formats.pdf`第3–7页，SHA`8d5b4f2ef220c16324d83e44cc50595e087ccd44d1db42ebcca4084976abae6b`；第4页CSS允许M1.15/M4–M5，第5页XSD允许M1/M4–M5，故在现有ICH模块分支新增二者M4–M5许可、M2/M3违规。区域许可、其他带用途条件的格式、内容格式验证及归档副本不在本项资格内。
 
 首red八项失败于新测试误假定仅一个骨架（实际ICH和区域各一），不是业务红灯；仅修测试为精确`0001/index.xml`，red2八项均通过完整/DTD前提后实际NE、预期四Fail四Pass。candidate七类 **272/272、0失败/跳过**（原格式13、附加行63含新增26、绑定64、XML42、区域50、文件28、交付12）。覆盖大小写、编码路径、片段/查询、缺文件/来源、日期、截断、预算、物理目录与实际模块相反及XSL/XML/HTM/GIF未资格对照；Partial报告不因局部Pass而升级。主代理限定只读自审通过，无子代理，candidate即最终证据。
