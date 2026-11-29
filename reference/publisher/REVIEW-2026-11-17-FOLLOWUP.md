@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1368第四轮：STF类别许可集合的完整原始引用证据（仍Partial，主代理限定只读自审及终态核对通过）。** 1357已提交`739a2af`；1362未知类别/realm规范依赖保持。1368增加有界唯一元素/叶索引、原始非默认ID/operation/href与派生值一致及定位门槛。与1357不同，证明类别多余需要完整允许章节并集，因此未知owner或预算耗尽时不发布类别结论；已有明确目标的query/fragment仅隔离该STF，另一明确STF仍可保留违规。heading/content及类别政策未改。
+
+red六项1过5败：有效引用对照通过，缺原文/规范化/定位冲突均误Fail；candidate九类 **332/332、0失败/跳过**（多余类别68含新增34、1357类别67、heading19及绑定33、content34及绑定29、XML42、文件28、交付12）。覆盖三属性默认/重复/同名异命名空间、别名前缀、派生定位/ID/父项、重复叶/元素、已知引用前后顺序均不能替代完整集合、精确工作边界及finding额度。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1368-heading-binding-stf-owner-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。9交付/直接依赖输入SHA绑定；manifest SHA`64ef341f37d70d1ea647143011209ad84ec24b959563bf9a34b67c201be67e75`、TRX SHA`9f49c1d5e56d71d1a66b2bb22b8354c7b7081a55d51f87fcfe8c6f94d94c3a38`；目录167条canonical SHA`6bcd4fc57a70cae9b078d847f4534172e5b77441039e6f9055a5bc1eb19fc068`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda1368-heading-binding-stf-owner-*-20261129`和`backups/fda1368-stf-owner-20261129/evidence/`，bin/obj仅回收。file-v139，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。下一1425原始operation门槛先红测，1408/1426业务判据不重开。
+
 **FDA1357第四轮：STF类别要求的引用叶原始证据（仍Partial，主代理限定只读自审及终态核对通过）。** 1255已提交`e2038d8`，1314/1344其他范围无新资格依赖保留。本项对类别要求来源增加完整有界元素/叶索引、唯一叶路径、元素/叶定位一致及展开名称唯一的非默认原始ID/operation/href一致门槛。有效delete排除仍无需href；同名异命名空间不混入，重复默认属性也不授权。章节并集、类别内容及duration政策不改。
 
 red六项1过5败，有效引用对照通过，原始属性缺失/规范化冲突及定位错位误Fail；candidate实际六类 **203/203、0失败/跳过**（STF类别67含新增35、heading22、绑定32、XML42、文件28、交付12）。筛选误写不存在的`PackageInspectionInterruptionTests`，未执行该分支，不计作七类或新增中断测试。覆盖三属性默认/重复/同名异命名空间、别名前缀、派生ID/父项/位置、重复叶/元素、独立引用前后顺序、零/一条finding额度和owner工作精确边界。限定自审发现预算耗尽不应丢先前合格要求，候选前修成保留并补“已知在前、后续耗尽”测试；原有heading/类别政策保持。主代理限定只读自审通过，无子代理。

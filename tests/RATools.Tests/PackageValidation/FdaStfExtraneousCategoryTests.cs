@@ -9,6 +9,71 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaStfExtraneousCategoryTests
 {
     [Theory]
+    [InlineData("valid", CheckStatus.Fail)]
+    [InlineData("ID-no-raw", CheckStatus.NotEvaluated)]
+    [InlineData("operation-no-raw", CheckStatus.NotEvaluated)]
+    [InlineData("href-no-raw", CheckStatus.NotEvaluated)]
+    [InlineData("href-normalized", CheckStatus.NotEvaluated)]
+    [InlineData("leaf-location", CheckStatus.NotEvaluated)]
+    [InlineData("ID-normalized", CheckStatus.NotEvaluated)]
+    [InlineData("operation-normalized", CheckStatus.NotEvaluated)]
+    [InlineData("ID-default", CheckStatus.NotEvaluated)]
+    [InlineData("operation-default", CheckStatus.NotEvaluated)]
+    [InlineData("href-default", CheckStatus.NotEvaluated)]
+    [InlineData("ID-duplicate", CheckStatus.NotEvaluated)]
+    [InlineData("operation-duplicate", CheckStatus.NotEvaluated)]
+    [InlineData("href-duplicate", CheckStatus.NotEvaluated)]
+    [InlineData("ID-duplicate-default", CheckStatus.NotEvaluated)]
+    [InlineData("operation-duplicate-default", CheckStatus.NotEvaluated)]
+    [InlineData("href-duplicate-default", CheckStatus.NotEvaluated)]
+    [InlineData("ID-other-namespace", CheckStatus.Fail)]
+    [InlineData("operation-other-namespace", CheckStatus.Fail)]
+    [InlineData("href-other-namespace", CheckStatus.Fail)]
+    [InlineData("href-prefix", CheckStatus.Fail)]
+    [InlineData("leaf-path", CheckStatus.NotEvaluated)]
+    [InlineData("leaf-parent", CheckStatus.NotEvaluated)]
+    [InlineData("leaf-id", CheckStatus.NotEvaluated)]
+    [InlineData("element-path", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-leaf", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-element", CheckStatus.NotEvaluated)]
+    public async Task CompletePlacementSetNeedsOriginalOwnerEvidence(string scenario, CheckStatus expected)
+    {
+        var check = await InspectOwnerEvidence(scenario);
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KnownOwnerCannotReplaceCompletenessOfOtherOwners(bool knownFirst)
+    {
+        var check = await InspectOwnerEvidence(knownFirst ? "independent-first" : "independent-last");
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData(-1, CheckStatus.NotEvaluated)]
+    [InlineData(0, CheckStatus.Fail)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task CompleteOwnerSetHonorsExactWorkBudget(int offset, CheckStatus expected)
+    {
+        var check = await InspectOwnerEvidence("valid", workOffset: offset);
+        Assert.Equal(expected, check.Status);
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task QualifiedOriginalOwnerHonorsFindingAllowance(int remaining, CheckStatus expected)
+    {
+        var check = await InspectOwnerEvidence("valid", remaining);
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(remaining, check.Findings.Count);
+    }
+
+    [Theory]
     [InlineData("controlled", "species")]
     [InlineData("controlled", "route-of-admin")]
     [InlineData("single", "type-of-control")]
@@ -219,6 +284,67 @@ public sealed class FdaStfExtraneousCategoryTests
     }
 
     private static string Category(string name, string realm = "ich") => "<category name='" + name + "' info-type='" + realm + "'>value</category>";
+    private static async Task<RuleCheckResult> InspectOwnerEvidence(string scenario, int remaining = 10, int? workOffset = null)
+    {
+        var result = await Inspect("controlled", Category("species"));
+        var original = Assert.Single(result.Lifecycle.XmlInspections);
+        var index = Assert.Single(original.Backbones, item => item.Kind == BackboneKind.Ich);
+        var owner = Assert.Single(index.Leaves, item => item.Id == "stf");
+        var element = Assert.Single(index.Elements, item => item.NodePath == owner.NodePath);
+        var independent = scenario.StartsWith("independent-", StringComparison.Ordinal);
+        var key = independent ? "operation" : scenario.Split('-')[0];
+        var attributes = element.Attributes.Values.Select(attribute => attribute.LocalName != key ? attribute :
+            independent ? attribute with { ExplicitValue = null } :
+            scenario.EndsWith("-no-raw", StringComparison.Ordinal) ? attribute with { ExplicitValue = null } :
+            scenario.EndsWith("-normalized", StringComparison.Ordinal) ? attribute with { ExplicitValue = " " + attribute.Value + " " } :
+            scenario == "href-prefix" ? attribute with { Name = "alias:href" } :
+            scenario.EndsWith("-default", StringComparison.Ordinal) && !scenario.Contains("duplicate", StringComparison.Ordinal)
+                ? attribute with { IsDefault = true } : attribute).ToList();
+        if (scenario.Contains("-duplicate", StringComparison.Ordinal) || scenario.EndsWith("-other-namespace", StringComparison.Ordinal))
+        {
+            var source = attributes.Single(attribute => attribute.LocalName == key);
+            attributes.Add(source with { Name = "other:" + key,
+                NamespaceUri = scenario.EndsWith("-other-namespace", StringComparison.Ordinal) ? "urn:other" : source.NamespaceUri,
+                IsDefault = scenario.EndsWith("-default", StringComparison.Ordinal) });
+        }
+        var changed = new ParsedXmlElement(element.NodePath, element.ParentPath, element.Name, element.LocalName, element.NamespaceUri,
+            attributes, element.Children, element.Text, scenario == "element-path" ? element.Location with { NodePath = "/different" } : element.Location);
+        var leaves = index.Leaves.Select(leaf => leaf != owner ? leaf : scenario switch
+        {
+            "leaf-location" => leaf with { Location = leaf.Location with { LeafId = "different" } },
+            "leaf-path" => leaf with { Location = leaf.Location with { NodePath = "/different" } },
+            "leaf-parent" => leaf with { ParentNodePath = "/different" },
+            "leaf-id" => leaf with { Id = "different", Location = leaf.Location with { LeafId = "different" } },
+            _ => leaf
+        }).ToList();
+        var elements = index.Elements.Select(item => item == element ? changed : item).ToList();
+        if (scenario == "duplicate-leaf") leaves.Add(owner);
+        if (scenario == "duplicate-element") elements.Add(changed);
+        if (independent)
+        {
+            var node = owner.NodePath + "-independent";
+            var known = owner with { NodePath = node, Id = "independent", Location = owner.Location with { NodePath = node, LeafId = "independent" } };
+            if (scenario == "independent-first") leaves.Insert(0, known); else leaves.Add(known);
+            elements.Add(new(node, element.ParentPath, element.Name, element.LocalName, element.NamespaceUri,
+                element.Attributes.Values.Select(attribute => attribute.LocalName == "ID" && attribute.NamespaceUri.Length == 0
+                    ? attribute with { Value = "independent", ExplicitValue = "independent" } : attribute), [], element.Text, element.Location with { NodePath = node }));
+            var parent = elements.Single(item => item.NodePath == element.ParentPath);
+            elements[elements.IndexOf(parent)] = new(parent.NodePath, parent.ParentPath, parent.Name, parent.LocalName, parent.NamespaceUri,
+                parent.Attributes.Values, [.. parent.Children, node], parent.Text, parent.Location);
+        }
+        var boundIndex = new ParsedBackbone(index.LogicalPath, index.ProfileSnapshotId, index.Kind, index.ReadComplete, index.DtdStatus,
+            index.DocumentTypeName, index.SystemIdentifier, index.PublicIdentifier,
+            elements, index.Nodes, leaves,
+            index.IdIndex.Values.SelectMany(items => items), index.ResolvedAssets, index.ProcessingInstructions, index.PartialProcessingInstructions);
+        var xml = new PackageXmlInspection(original.InputDigest, original.ProfileSnapshotId, original.AssetManifestDigest, original.LimitsDigest,
+            original.Backbones.Select(item => item == index ? boundIndex : item), original.Checks, original.RulesDigest, original.StudyTaggingFiles);
+        var snapshot = await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(), new FdaEctd322StandardsProfileProvider()).CaptureAsync("us-fda-ectd-3.2.2");
+        var context = PackageStandardsContext.FromSnapshot(snapshot, selectionDate: new(2026, 11, 20));
+        var limits = workOffset is null ? new PackageReadLimits() : new PackageReadLimits
+            { MaxXmlNodes = elements.Count + leaves.Count * 2 + attributes.Count + workOffset.Value };
+        return FdaStfExtraneousCategoryRule.Inspect(new ObservationInput(xml.InputDigest, limits), xml, context, context.Catalog.Rules["FDA47-1368"], remaining, default);
+    }
+
     private static RuleCheckResult Check(PackageDeliveryInspection result) => Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1368");
     private static void AssertIndexValid(PackageDeliveryInspection result) => Assert.Equal(CheckStatus.Pass,
         Assert.Single(Assert.Single(result.Lifecycle.XmlInspections, xml => xml.InputDigest == result.Lifecycle.InputDigest).Backbones,
@@ -227,14 +353,14 @@ public sealed class FdaStfExtraneousCategoryTests
         Action<XDocument>? afterIndex = null, Action<string>? afterSource = null) =>
         FdaStfRequiredCategoryTests.Inspect(section, categories, variant, date, afterIndex, afterSource);
 
-    private sealed class ObservationInput(string digest) : ICapturedPackageInput
+    private sealed class ObservationInput(string digest, PackageReadLimits? limits = null) : ICapturedPackageInput
     {
         public string SourceId => "extraneous-category-observations";
         public PackageSourceKind SourceKind => PackageSourceKind.Directory;
         public PackageInputManifest Manifest { get; } = new(Guid.NewGuid(), "0001", [], [], [], []);
         public string? ArchiveSha256 => null;
         public string InputDigest => digest;
-        public PackageReadLimits Limits { get; } = new();
+        public PackageReadLimits Limits { get; } = limits ?? new();
         public Stream OpenRead(string logicalPath) => throw new InvalidOperationException("No content reread expected.");
         public Task VerifyUnchangedAsync(CancellationToken cancellationToken = default) => throw new InvalidOperationException("Rule uses bound facts only.");
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

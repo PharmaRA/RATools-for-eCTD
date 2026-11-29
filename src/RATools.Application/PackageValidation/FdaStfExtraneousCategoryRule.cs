@@ -22,7 +22,21 @@ internal static class FdaStfExtraneousCategoryRule
         if (indexes.Length != 1 || !indexes[0].ReadComplete || indexes[0].DtdStatus != CheckStatus.Pass)
             return Unknown("A complete DTD-valid target ICH index is needed to establish all STF placements.");
         var index = indexes[0];
-        var elements = index.Elements.ToDictionary(element => element.NodePath, StringComparer.Ordinal);
+        var elements = new Dictionary<string, ParsedXmlElement>(StringComparer.Ordinal);
+        var leafPaths = new HashSet<string>(StringComparer.Ordinal);
+        var ownerWork = target.Limits.MaxXmlNodes;
+        foreach (var element in index.Elements)
+        {
+            token.ThrowIfCancellationRequested();
+            if (ownerWork-- <= 0 || !elements.TryAdd(element.NodePath, element))
+                return Unknown("The complete STF placement index is unavailable or ambiguous.");
+        }
+        foreach (var leaf in index.Leaves)
+        {
+            token.ThrowIfCancellationRequested();
+            if (ownerWork-- <= 0 || !leafPaths.Add(leaf.NodePath))
+                return Unknown("The complete STF placement leaf inventory is unavailable or ambiguous.");
+        }
         var paths = stfs.Documents.Select(document => document.LogicalPath).ToHashSet(StringComparer.Ordinal);
         var allowed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var uncertain = new HashSet<string>(StringComparer.Ordinal);
@@ -30,7 +44,11 @@ internal static class FdaStfExtraneousCategoryRule
         foreach (var leaf in index.Leaves)
         {
             token.ThrowIfCancellationRequested();
-            if (leaf.IsRegionalReference || leaf.Operation == "delete") continue;
+            if (ownerWork-- <= 0) return Unknown("Complete STF owner qualification exceeds its work allowance.");
+            if (leaf.IsRegionalReference) continue;
+            if (!QualifiedOwner(leaf, index.LogicalPath, elements, ref ownerWork, token))
+                return Unknown("An unqualified original owner prevents a complete STF placement set.");
+            if (leaf.Operation == "delete") continue;
             if (string.IsNullOrWhiteSpace(leaf.Href)) { unresolvedReference = true; continue; }
             PackageReference reference;
             try { reference = PackageLogicalPath.ResolveReference(index.LogicalPath, leaf.Href); }
@@ -95,5 +113,31 @@ internal static class FdaStfExtraneousCategoryRule
             "Checked known STF categories against the union of actual qualified section references. Duration outside qualified examples and regional or unknown categories remain unevaluated.", findings);
 
         RuleCheckResult Unknown(string reason) => new(rule.InternalRuleId, CheckStatus.NotEvaluated, reason);
+    }
+
+    private static bool QualifiedOwner(ParsedPackageLeaf leaf, string path, Dictionary<string, ParsedXmlElement> elements,
+        ref int work, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(leaf.Id) || leaf.Location.LogicalPath != path || leaf.Location.NodePath != leaf.NodePath ||
+            leaf.Location.LeafId != leaf.Id || !elements.TryGetValue(leaf.NodePath, out var element) ||
+            element is not { LocalName: "leaf", NamespaceUri.Length: 0 } || element.ParentPath != leaf.ParentNodePath ||
+            element.Location.LogicalPath != path || element.Location.NodePath != leaf.NodePath) return false;
+        ParsedXmlAttributeValue? id = null, operation = null, href = null;
+        foreach (var attribute in element.Attributes.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (work-- <= 0) return false;
+            if (attribute.LocalName == "ID" && attribute.NamespaceUri.Length == 0)
+            { if (id is not null) return false; id = attribute; }
+            if (attribute.LocalName == "operation" && attribute.NamespaceUri.Length == 0)
+            { if (operation is not null) return false; operation = attribute; }
+            if (attribute.LocalName == "href" && attribute.NamespaceUri == "http://www.w3c.org/1999/xlink")
+            { if (href is not null) return false; href = attribute; }
+        }
+        return Original(id, leaf.Id) && Original(operation, leaf.Operation) &&
+            (leaf.Operation == "delete" || !string.IsNullOrWhiteSpace(leaf.Href) && Original(href, leaf.Href));
+
+        static bool Original(ParsedXmlAttributeValue? attribute, string? value) =>
+            attribute is { IsDefault: false, ExplicitValue: not null } && attribute.Value == value && attribute.ExplicitValue == attribute.Value;
     }
 }
