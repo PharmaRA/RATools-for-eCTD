@@ -33,6 +33,8 @@ internal static class PdfPigPackageLinearizationReader
                     Next() is not NumericToken generation || generation.HasDecimalPlaces || generation.Long is < 0 or > 65535 ||
                     Next() is not OperatorToken { Data: "obj" }) return PdfLinearizationStatus.Unknown;
                 var first = Next();
+                var firstStart = scanner.CurrentTokenStart;
+                var firstEnd = scanner.CurrentPosition;
                 if (first is not (DictionaryToken or NumericToken or StringToken or HexToken or ArrayToken or BooleanToken or NameToken or NullToken) ||
                     Next() is not OperatorToken { Data: "endobj" }) return PdfLinearizationStatus.Unknown;
                 // A token cut at the window boundary must not look complete merely
@@ -42,8 +44,37 @@ internal static class PdfPigPackageLinearizationReader
                     bytes[(int)end] is not (0 or 9 or 10 or 12 or 13 or 32 or (byte)'%')) return PdfLinearizationStatus.Unknown;
                 token.ThrowIfCancellationRequested();
                 if (first is not DictionaryToken dictionary) return PdfLinearizationStatus.NonDictionaryFirstObject;
-                return dictionary.ContainsKey(NameToken.Create("Linearized"))
-                    ? PdfLinearizationStatus.DeclaredUnverified : PdfLinearizationStatus.MissingFirstObjectDeclaration;
+                if (!dictionary.TryGet(NameToken.Create("Linearized"), out var declaration))
+                    return PdfLinearizationStatus.MissingFirstObjectDeclaration;
+                // Table F.1 requires a direct number. Only classify recognized
+                // non-numeric values here; references and numeric versions still
+                // need separate qualification, as do /L and incremental updates.
+                if (declaration is not (StringToken or HexToken or ArrayToken or BooleanToken or NameToken or NullToken or DictionaryToken))
+                    return PdfLinearizationStatus.DeclaredUnverified;
+                // DictionaryToken collapses duplicate keys. Re-read direct entries
+                // before trusting the new failure; never choose a conflicting last value.
+                if (firstStart < 0 || firstEnd - firstStart < 4 || firstEnd > used ||
+                    !bytes.AsSpan((int)firstStart, 2).SequenceEqual("<<"u8) ||
+                    !bytes.AsSpan((int)firstEnd - 2, 2).SequenceEqual(">>"u8)) return PdfLinearizationStatus.Unknown;
+                var entries = new CoreTokenScanner(new MemoryInputBytes(bytes.AsMemory((int)firstStart + 2,
+                    (int)(firstEnd - firstStart) - 4)), false, new StackDepthGuard(limits.MaxPdfDepth), useLenientParsing: false);
+                var keys = new HashSet<string>(StringComparer.Ordinal);
+                var expectingKey = true;
+                while (work-- > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!entries.MoveNext())
+                        return expectingKey && keys.Contains("Linearized") ? PdfLinearizationStatus.NonNumericDeclaration : PdfLinearizationStatus.Unknown;
+                    if (entries.CurrentToken is CommentToken) continue;
+                    if (expectingKey)
+                    {
+                        if (entries.CurrentToken is not NameToken key || !keys.Add(key.Data)) return PdfLinearizationStatus.Unknown;
+                    }
+                    else if (entries.CurrentToken is not (DictionaryToken or NumericToken or StringToken or HexToken or ArrayToken or BooleanToken or NameToken or NullToken))
+                        return PdfLinearizationStatus.Unknown;
+                    expectingKey = !expectingKey;
+                }
+                return PdfLinearizationStatus.Unknown;
 
                 IToken? Next()
                 {
