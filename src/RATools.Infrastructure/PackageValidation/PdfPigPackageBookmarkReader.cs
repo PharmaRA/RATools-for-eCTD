@@ -91,6 +91,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             if (array.Data.Count < 2 || Resolve(array.Data[0]) is not NumericToken { HasDecimalPlaces: false } page || page.Long < 0) return;
             var mode = Name(array.Data[1]);
             if (mode == "Fit" && array.Length == 2) pageIndex = page.Long;
+            else if (mode is "FitH" or "FitV" && array.Length == 3 && Coordinate(array.Data[2])) pageIndex = page.Long;
             else if (mode == "XYZ" && array.Length == 5 && Coordinate(array.Data[2]) && Coordinate(array.Data[3]))
             {
                 var zoom = Resolve(array.Data[4]);

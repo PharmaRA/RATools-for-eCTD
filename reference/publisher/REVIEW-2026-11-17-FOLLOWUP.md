@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5100共享目标事实：FitH/FitV远程书签目的地（5100/5102仍Partial，主代理限定只读自审及终态核对通过）。** 5057已提交`4a92718`。依据前条已实际核对的Adobe PDF表8.2/8.50，仅在ReadAction增加三项FitH/FitV数组，沿用非负整数远程页号与有限数值/null坐标、完整大纲及Filespec门槛。5102消费相同页号仍需独立完整目标页树；5101损坏、5115绝对路径保持各自资格。ReadZoom和动作链读取器未改，5103/5117轴向模式仍未知。
+
+red四项全败，真实PDF解析成功后缺目标事实导致NE；candidate六类 **313/313**（5100为149含新增38、5101为58、5115为54、PDF管线23、PdfPig17、交付12），consumers同构建三类 **292/292**（5102为105含新增12、5103为89、5117为98）。共九类 **605/605、0失败/跳过**，不是全仓测试。覆盖缺/错/额外参数、负数/小数/对象页号、null/错误坐标、Filespec/大纲拒绝、缺文件与损坏分离、选定历史/未来未知、字面百分号/片段、finding额度/取消、目标页树及两种观察顺序。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`；Evidence为`.artifacts/local-check/fda5100-fit-axis-candidate-20261129`和`fda5100-fit-axis-consumers-20261129`，第二组显式BuildFrom指向第一组build，QualifiedGuard=`remaining107-qualification-20261121-v3`，Filter见各自summary.json。三Build及两个test退出0；构建26/26、两组测试各5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。7交付/直接依赖输入SHA绑定，两组程序集SHA`e94bc02c8fe7adb0f4be81ef348bf164eac4ca25c9303bc17e024e72c6929304`和manifest SHA`08afc133e293589d89dee672c6b5dd11f18d4a866b13e810d8e67623b0847e84`一致；TRX SHA分别`9a87a1402041685a8824eab00bcf3b3754ae3ac4dadc3aca7adc42c0bebf2c58`、`567e30be8a6940adf3f7f6c3bdba42f7488c1dfaa075641ac966ce90c807a70b`。目录167条canonical SHA`52ccc7e60093a29a697f5eaa32f77e5a496f9650e2293349e559afe1681e8d56`独立合同通过。证据及副本在`.artifacts/local-check/fda5100-fit-axis-*-20261129`和`backups/fda5100-fit-axis-20261129/evidence/`；红测及候选bin/obj仅回收，consumers无独立构建。PdfPig-v48，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。下一5103动作链资格独立红测，明确超链接共享调用边界。
+
 **FDA5057第四轮：解析回调正常返回后的取消传播（仍Partial，主代理限定只读自审及终态核对通过）。** 5045已提交`5a1d08d`。仅在image-only补充读取器Resolve回调正常返回后检查取消，防止null/错误类型提前返回Unknown；原Tick次数、普通异常/局部限额未知、输入变化与直接取消传播保持，不改变Contents或图像编码资格。
 
 red两项全败，取消后返回null/NameToken均未抛OperationCanceledException；candidate五类 **207/207、0失败/跳过**（image-only103含新增4、内容处理52、PdfPig17、PDF管线23、交付12）。未取消的两个对照保持Unknown，原异常分类和取消用例通过。主代理限定只读自审通过，无子代理，candidate即最终证据。

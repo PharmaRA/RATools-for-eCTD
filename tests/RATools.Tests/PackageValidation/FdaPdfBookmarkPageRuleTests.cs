@@ -17,6 +17,41 @@ public sealed class FdaPdfBookmarkPageRuleTests
     private const string RuleId = "FDA47-5102";
 
     [Theory]
+    [InlineData("[1 /FitH null]", false, false)]
+    [InlineData("[1 /FitV 0]", true, false)]
+    [InlineData("[1 /FitV null]", false, true)]
+    [InlineData("[1 /FitH -10]", true, true)]
+    public async Task AxisFitPageIndexUsesSeparatelyQualifiedTarget(string destination, bool targetFirst, bool history)
+    {
+        var fixture = await Fixture(destination, "valid", targetFirst, history);
+        var result = await Run(fixture);
+        var source = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Source).Facts!;
+        var target = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Target).Facts!;
+        Assert.Null(source.Basics.ParseError); Assert.Null(target.Basics.ParseError);
+        Assert.Equal(1L, Assert.Single(source.BookmarkFiles).ZeroBasedPageIndex);
+        Assert.Equal(1, target.QualifiedPageCount);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Contains("zero-based-index=1", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitH null]", "valid", CheckStatus.NotEvaluated)]
+    [InlineData("[1 /FitV 0]", "missing", CheckStatus.NotEvaluated)]
+    [InlineData("[1 /FitH null]", "unselected-history", CheckStatus.NotEvaluated)]
+    [InlineData("[1 /FitV null]", "broken", CheckStatus.NotEvaluated)]
+    [InlineData("[1 /FitH 0]", "count-mismatch", CheckStatus.NotEvaluated)]
+    [InlineData("[1 /FitV 0]", "wrong-parent", CheckStatus.NotEvaluated)]
+    [InlineData("[-1 /FitH null]", "valid", CheckStatus.NotEvaluated)]
+    [InlineData("[1.5 /FitV 0]", "valid", CheckStatus.NotEvaluated)]
+    public async Task AxisFitDoesNotInferAbsentPagesFromUnknownTarget(string destination, string scenario, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(destination, scenario));
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(expected, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
     [InlineData("[1 /XYZ null null null]", false, false)]
     [InlineData("[1 /XYZ null null 0]", true, false)]
     [InlineData("[1 /XYZ null null null]", false, true)]

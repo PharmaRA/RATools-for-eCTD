@@ -18,6 +18,104 @@ public sealed class FdaPdfBrokenBookmarkRuleTests
     private const string RuleId = "FDA47-5100";
 
     [Theory]
+    [InlineData("[0 /FitH 0]")]
+    [InlineData("[0 /FitH null]")]
+    [InlineData("[0 /FitV -10]")]
+    [InlineData("[0 /FitV null]")]
+    public async Task QualifiedRemoteAxisFitRetainsMissingFileIdentity(string destination)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", destinationOverride: destination)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.True(facts.Basics.HasBookmarks);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("0001/missing.pdf", Assert.Single(check.Findings).Actual);
+        Assert.Equal(0L, Assert.Single(facts.BookmarkFiles).ZeroBasedPageIndex);
+        Assert.Empty(facts.NonInheritingBookmarkZooms);
+        Assert.Empty(facts.MultipleBookmarkActions);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitH]")]
+    [InlineData("[0 /FitV]")]
+    [InlineData("[0 /FitH 0 1]")]
+    [InlineData("[0 /FitV null 1]")]
+    [InlineData("[0 /FitH (0)]")]
+    [InlineData("[0 /FitV true]")]
+    [InlineData("[0 /FitH /zero]")]
+    [InlineData("[0 /FitV []]")]
+    [InlineData("[-1 /FitH 0]")]
+    [InlineData("[0.5 /FitV 0]")]
+    [InlineData("[3 0 R /FitH null]")]
+    [InlineData("[0 /FitV 99 0 R]")]
+    public async Task MalformedRemoteAxisFitCannotAuthorizeFileIdentity(string destination)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", destinationOverride: destination)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Empty(facts.BookmarkFiles);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("../0000/missing.pdf", false, null, CheckStatus.NotEvaluated, CheckStatus.NotEvaluated)]
+    [InlineData("../0000/missing.pdf", true, null, CheckStatus.Fail, CheckStatus.NotEvaluated)]
+    [InlineData("target.pdf", false, "target.pdf", CheckStatus.NotEvaluated, CheckStatus.Fail)]
+    [InlineData("../0000/target.pdf", true, "target.pdf", CheckStatus.NotEvaluated, CheckStatus.Fail)]
+    [InlineData("target%2Epdf", false, "target.pdf", CheckStatus.Fail, CheckStatus.NotEvaluated)]
+    [InlineData("target%2Epdf", false, "target%2Epdf", CheckStatus.NotEvaluated, CheckStatus.NotEvaluated)]
+    [InlineData("target.pdf#page=1", false, "target.pdf", CheckStatus.Fail, CheckStatus.NotEvaluated)]
+    [InlineData("../0002/missing.pdf", false, null, CheckStatus.NotEvaluated, CheckStatus.NotEvaluated)]
+    public async Task AxisFitRetainsLiteralInventoryAndCorruptionSeparation(string target, bool history, string? existing,
+        CheckStatus missing, CheckStatus corrupt)
+    {
+        var result = await Run(await Fixture(Build(target, destinationOverride: "[0 /FitH null]"), history, existing));
+        Assert.Single(Assert.Single(result.Documents, item => item.LogicalPath == "0001/report.pdf").Facts!.BookmarkFiles);
+        Assert.Equal(missing, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(corrupt, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5101").Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5102").Status);
+    }
+
+    [Theory]
+    [InlineData("bookmark", CheckStatus.Fail)]
+    [InlineData("file-dictionary", CheckStatus.Fail)]
+    [InlineData("same-uf", CheckStatus.Fail)]
+    [InlineData("conflict-uf", CheckStatus.NotEvaluated)]
+    [InlineData("embedded", CheckStatus.NotEvaluated)]
+    [InlineData("url-filespec", CheckStatus.NotEvaluated)]
+    [InlineData("conflict-dest", CheckStatus.NotEvaluated)]
+    [InlineData("next-action", CheckStatus.NotEvaluated)]
+    [InlineData("bad-parent", CheckStatus.NotEvaluated)]
+    [InlineData("wrong-action-type", CheckStatus.NotEvaluated)]
+    [InlineData("page-link", CheckStatus.NotEvaluated)]
+    [InlineData("open-action", CheckStatus.NotEvaluated)]
+    public async Task AxisFitFileFactsRetainBookmarkQualification(string scenario, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(Build("/submission/missing.pdf", scenario, "[0 /FitV null]")));
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5115").Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5117").Status);
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task AxisFitMissingFileRetainsAllowanceAndCancelledProgress(int remaining, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("missing.pdf", destinationOverride: "[0 /FitH null]"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfBrokenBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(expected, run.Finish(true)!.Status); Assert.Equal(remaining, run.FindingCount);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfBrokenBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status); Assert.Single(retained.Findings);
+    }
+
+    [Theory]
     [InlineData("[0 /XYZ null null null]")]
     [InlineData("[0 /XYZ 0 100 0]")]
     [InlineData("[0 /XYZ null null 1.25]")]
