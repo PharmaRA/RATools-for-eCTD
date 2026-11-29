@@ -313,7 +313,8 @@ public sealed class FdaChecksumAttributeInterruptionTests
             var attributes = new List<ParsedXmlAttributeValue>
             {
                 new("checksum-type", "checksum-type", "", delete ? "md5" : "sha1", false, i + 1, 2),
-                new("operation", "operation", "", delete ? "delete" : "new", defaultOperation, i + 1, 3)
+                new("operation", "operation", "", delete ? "delete" : "new", defaultOperation, i + 1, 3,
+                    defaultOperation ? null : delete ? "delete" : "new")
             };
             if (defaultChecksum || delete) attributes.Add(new("checksum", "checksum", "", checksumValue, defaultChecksum, i + 1, 4));
             elements.Add(new(path, null, "leaf", "leaf", "", attributes, [], "", location));

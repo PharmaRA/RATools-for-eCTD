@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1425第二轮：缺checksum范围的原始operation资格（仍Partial，主代理限定只读自审及终态核对通过）。** 1368已提交`084bf62`。仅在RequiredRuleId分支完整有界扫描operation展开名称，要求唯一、非默认原始值与解析/派生操作一致；delete排除也需此证据。未知引用不消耗finding额度，其他已知缺checksum仍保留。1408算法判据、1426删除checksum判据和原共享finding顺序不变。
+
+red五项1过4败：有效显式对照通过，缺原文、规范化、重复、派生冲突均误Fail；candidate **224/229** 的五败集中在旧中断/预算夹具，其operation未填写ExplicitValue，不能再证明已知new。只补非默认operation原文，默认仍null；未改预算/取消断言或生产门槛。candidate2八类 **229/229、0失败/跳过**（绑定47含新增24、1425原规则26、1408为29、1426为29、中断16、XML42、文件28、交付12）。覆盖默认/重复默认/冲突/异命名空间、delete未知与有效排除、工作边界、独立叶前后顺序、finding额度和共享分支不变对照。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda1425-binding-raw-operation-candidate2-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。8交付/直接依赖输入SHA绑定；manifest SHA`c76102b508e1a67ee2ed287d7a870c12f7b4a973e46017fce2f3997846bf365e`、TRX SHA`e106871cd54f5b8c6cf53f93937b0d97233678a1a768a384f9ae13d7f39ffabc`；目录167条canonical SHA`de547477fe2b4e7eb0a3d8cbf3243536266aa26d9674f2f51c467779f50e5823`独立合同通过。三轮证据及校验副本位于`.artifacts/local-check/fda1425-binding-raw-operation-*-20261129`和`backups/fda1425-raw-operation-20261129/evidence/`，bin/obj仅回收。file-v140，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+后续依赖：1459/1463版本支持政策仍缺。1500预组合韩文音节仅为计数一致性候选，未实施；实际请求Unicode官方UAX29直连失败TLS EOF，按7890代理重试连接被远端关闭。此前无工具回执的“已确认/已取得”来源说明全部撤回，不写成已验证规范，不改现有ASCII/CJK资格边界；按序继续下一有依据条目。
+
 **FDA1368第四轮：STF类别许可集合的完整原始引用证据（仍Partial，主代理限定只读自审及终态核对通过）。** 1357已提交`739a2af`；1362未知类别/realm规范依赖保持。1368增加有界唯一元素/叶索引、原始非默认ID/operation/href与派生值一致及定位门槛。与1357不同，证明类别多余需要完整允许章节并集，因此未知owner或预算耗尽时不发布类别结论；已有明确目标的query/fragment仅隔离该STF，另一明确STF仍可保留违规。heading/content及类别政策未改。
 
 red六项1过5败：有效引用对照通过，缺原文/规范化/定位冲突均误Fail；candidate九类 **332/332、0失败/跳过**（多余类别68含新增34、1357类别67、heading19及绑定33、content34及绑定29、XML42、文件28、交付12）。覆盖三属性默认/重复/同名异命名空间、别名前缀、派生定位/ID/父项、重复叶/元素、已知引用前后顺序均不能替代完整集合、精确工作边界及finding额度。主代理限定只读自审通过，无子代理，candidate即最终证据。

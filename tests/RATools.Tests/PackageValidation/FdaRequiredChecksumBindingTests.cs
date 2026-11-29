@@ -29,6 +29,59 @@ public sealed class FdaRequiredChecksumBindingTests
 
     [Theory]
     [InlineData("valid", CheckStatus.Fail)]
+    [InlineData("operation-no-raw", CheckStatus.NotEvaluated)]
+    [InlineData("operation-normalized", CheckStatus.NotEvaluated)]
+    [InlineData("operation-duplicate", CheckStatus.NotEvaluated)]
+    [InlineData("operation-derived", CheckStatus.NotEvaluated)]
+    [InlineData("operation-default", CheckStatus.NotEvaluated)]
+    [InlineData("operation-duplicate-default", CheckStatus.NotEvaluated)]
+    [InlineData("operation-duplicate-conflict", CheckStatus.NotEvaluated)]
+    [InlineData("operation-wrong-namespace", CheckStatus.NotEvaluated)]
+    [InlineData("operation-other-namespace", CheckStatus.Fail)]
+    [InlineData("operation-empty-raw", CheckStatus.NotEvaluated)]
+    [InlineData("delete-no-raw", CheckStatus.NotEvaluated)]
+    [InlineData("delete-normalized", CheckStatus.NotEvaluated)]
+    [InlineData("delete-valid", CheckStatus.Pass)]
+    [InlineData("work-short", CheckStatus.NotEvaluated)]
+    [InlineData("work-exact", CheckStatus.Fail)]
+    public async Task RequiredChecksumNeedsOriginalOperation(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario);
+        var check = Assert.Single(FdaLeafChecksumAttributeRules.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None));
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    public async Task UnknownOperationDoesNotHideAnotherMissingChecksum(bool knownFirst, int remaining)
+    {
+        var fixture = await Fixture(knownFirst ? "independent-first" : "independent-last");
+        var check = Assert.Single(FdaLeafChecksumAttributeRules.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, remaining, CancellationToken.None));
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        Assert.Equal(remaining, check.Findings.Count);
+        if (remaining > 0) Assert.Equal("independent", Assert.Single(check.Findings).Location.LeafId);
+    }
+
+    [Theory]
+    [InlineData("operation-no-raw")]
+    [InlineData("operation-normalized")]
+    [InlineData("operation-duplicate")]
+    [InlineData("operation-derived")]
+    public async Task OriginalOperationGateOnlyChangesRequiredChecksum(string scenario)
+    {
+        var fixture = await Fixture(scenario, fullCatalog: true);
+        var checks = FdaLeafChecksumAttributeRules.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None).ToArray();
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(checks, item => item.RuleId == "FDA47-1408").Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(checks, item => item.RuleId == "FDA47-1425").Status);
+        Assert.Equal(CheckStatus.Pass, Assert.Single(checks, item => item.RuleId == "FDA47-1426").Status);
+    }
+
+    [Theory]
+    [InlineData("valid", CheckStatus.Fail)]
     [InlineData("duplicate-xml", CheckStatus.NotEvaluated)]
     [InlineData("xml-rules", CheckStatus.NotEvaluated)]
     [InlineData("xml-assets", CheckStatus.NotEvaluated)]
@@ -95,14 +148,35 @@ public sealed class FdaRequiredChecksumBindingTests
     {
         var context = await (fullCatalog ? FullContext.Value : Context.Value);
         var input = new Input();
+        if (scenario is "work-short" or "work-exact") input.Limits = new() { MaxXmlNodes = scenario == "work-short" ? 1 : 2 };
         const string path = "0001/index.xml";
         var location = new ValidationLocation("0001", path, LeafId: "content", NodePath: "/root/leaf");
+        var independent = scenario.StartsWith("independent-", StringComparison.Ordinal);
+        var value = scenario.StartsWith("delete-", StringComparison.Ordinal) ? "delete" : "new";
+        var operation = new ParsedXmlAttributeValue("operation", "operation", scenario == "operation-wrong-namespace" ? "urn:other" : "", value,
+            scenario == "operation-default", 1, 1,
+            independent || scenario.EndsWith("-no-raw", StringComparison.Ordinal) ? null :
+            scenario.EndsWith("-normalized", StringComparison.Ordinal) ? " " + value + " " : scenario == "operation-empty-raw" ? "" : value);
+        var attributes = new List<ParsedXmlAttributeValue> { operation };
+        if (scenario.StartsWith("operation-duplicate", StringComparison.Ordinal)) attributes.Add(operation with { Name = "alias-operation",
+            IsDefault = scenario == "operation-duplicate-default", Value = scenario == "operation-duplicate-conflict" ? "delete" : value });
+        if (scenario is "operation-other-namespace" or "work-short" or "work-exact")
+            attributes.Add(operation with { Name = "other:operation", NamespaceUri = "urn:other" });
         var element = new ParsedXmlElement("/root/leaf", "/root", "leaf", "leaf", "",
-            [new("operation", "operation", "", "new", false, 1, 1, "new")], [], "", location);
-        var leaf = new ParsedPackageLeaf(element.NodePath, element.ParentPath, "content", null, "Content", "new", null,
+            attributes, [], "", location);
+        var leaf = new ParsedPackageLeaf(element.NodePath, element.ParentPath, "content", null, "Content", scenario == "operation-derived" ? "delete" : value, null,
             "content.pdf", null, null, null, null, true, false, location);
+        var elements = new List<ParsedXmlElement> { element };
+        var leaves = new List<ParsedPackageLeaf> { leaf };
+        if (independent)
+        {
+            var knownLocation = location with { NodePath = "/root/known", LeafId = "independent" };
+            elements.Add(new("/root/known", "/root", "leaf", "leaf", "", [operation with { ExplicitValue = "new" }], [], "", knownLocation));
+            var known = leaf with { NodePath = "/root/known", Id = "independent", Location = knownLocation };
+            if (scenario == "independent-first") leaves.Insert(0, known); else leaves.Add(known);
+        }
         var backbone = new ParsedBackbone(path, PackageValidationCatalog.UsProfile, BackboneKind.Ich, true, CheckStatus.Pass,
-            null, null, null, [element], [], [leaf], [], []);
+            null, null, null, elements, [], leaves, [], []);
         var xml = new PackageXmlInspection(scenario == "xml-input" ? new string('f', 64) : input.InputDigest,
             scenario == "xml-profile" ? PackageValidationCatalog.EuProfile : PackageValidationCatalog.UsProfile,
             scenario == "xml-assets" ? "different" : context.Assets.Digest, scenario == "xml-limits" ? "different" : input.Limits.Digest(),

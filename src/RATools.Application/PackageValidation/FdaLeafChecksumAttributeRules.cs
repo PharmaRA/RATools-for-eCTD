@@ -54,6 +54,7 @@ internal static class FdaLeafChecksumAttributeRules
                 !xml.Checks.Any(check => check.RuleId == "XML-LIMITS" && check.Status == CheckStatus.Pass) ||
                 xml.Checks.SelectMany(check => check.Findings).Any(finding => finding.Code == "INVALID_REGIONAL_BACKBONE_REFERENCE");
             var findings = new List<ValidationFinding>();
+            var operationWork = target.Limits.MaxXmlNodes;
             foreach (var document in xml?.Backbones ?? [])
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -73,7 +74,8 @@ internal static class FdaLeafChecksumAttributeRules
                     }
                     else
                     {
-                        var operation = element.Attributes.GetValueOrDefault("operation");
+                        var operation = deleteRule ? element.Attributes.GetValueOrDefault("operation") :
+                            OriginalOperation(element, leaf.Operation, ref operationWork, cancellationToken);
                         if (operation is not { IsDefault: false, Value: "new" or "append" or "replace" or "delete" }) { incomplete = true; continue; }
                         if ((operation.Value == "delete") != deleteRule) continue;
                         if (attribute?.IsDefault == true) { incomplete = true; continue; }
@@ -92,5 +94,21 @@ internal static class FdaLeafChecksumAttributeRules
             yield return new(rule.InternalRuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : CheckStatus.Pass,
                 "Checked target ICH/US leaf checksum attributes. Missing evidence, unread backbones and unsupported XML scopes remain unevaluated.", findings);
         }
+    }
+
+    private static ParsedXmlAttributeValue? OriginalOperation(ParsedXmlElement element, string? expected,
+        ref int work, CancellationToken token)
+    {
+        ParsedXmlAttributeValue? found = null;
+        foreach (var attribute in element.Attributes.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (work-- <= 0) return null;
+            if (attribute.LocalName != "operation" || attribute.NamespaceUri.Length != 0) continue;
+            if (found is not null) return null;
+            found = attribute;
+        }
+        return found is { IsDefault: false, ExplicitValue: not null } && found.Value == expected && found.ExplicitValue == found.Value
+            ? found : null;
     }
 }
