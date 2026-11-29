@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v61";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v62";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -185,6 +185,14 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 if (catalog.ContainsKey(NameToken.Create("AA")) || catalog.ContainsKey(NameToken.Create("Names")) ||
                     catalog.ContainsKey(NameToken.Create("AcroForm"))) return PdfOpeningZoomKind.Unknown;
                 var opening = Get(catalog, "OpenAction");
+                if (opening is IndirectReferenceToken openingReference)
+                {
+                    // PDF Reference 3.2.9/Table 3.25: an indirect array or action
+                    // has the same meaning. Qualify one hop only, not reference chains.
+                    Count(0);
+                    opening = document.Structure.GetObject(openingReference.Data)?.Data;
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
                 if (opening is DictionaryToken action)
                 {
                     // PDF Reference Tables 3.25/8.43/8.49: a single GoTo action

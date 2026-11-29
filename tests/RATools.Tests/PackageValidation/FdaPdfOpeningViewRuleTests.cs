@@ -16,6 +16,174 @@ public sealed class FdaPdfOpeningViewRuleTests
     private const string RuleId = "FDA47-5045";
 
     [Theory]
+    [InlineData("[3 0 R /Fit]", "FitPage")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] >>", "FitPage")]
+    [InlineData("[3 0 R /XYZ null null 1]", "FixedFactor")]
+    [InlineData("<< /Type /Action /S /GoTo /D [3 0 R /FitR 0 0 100 100] >>", "FitRectangle")]
+    [InlineData("[3 0 R /FitB]", "FitBoundingBox")]
+    [InlineData("<< /S /GoTo /D [3 0 R /FitBH null] >>", "FitBoundingWidth")]
+    public async Task OneHopIndirectOpenActionSelectsQualifiedMagnification(string opening, string expected)
+    {
+        var result = await Run(await Fixture(Build("/OpenAction 7 0 R", false, root: opening)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.Equal(1, facts.QualifiedPageCount);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal(expected, Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("true")]
+    [InlineData("1")]
+    [InlineData("(named)")]
+    [InlineData("/named")]
+    [InlineData("99 0 R")]
+    [InlineData("7 0 R")]
+    [InlineData("8 0 R")]
+    [InlineData("[3 0 R /XYZ null null 0]")]
+    [InlineData("[3 0 R /XYZ null null null]")]
+    [InlineData("[99 0 R /Fit]")]
+    [InlineData("[4 0 R /Fit]")]
+    [InlineData("[0 /Fit]")]
+    [InlineData("[3 0 R /FitR null 0 100 100]")]
+    [InlineData("[3 0 R /FitR 100 0 0 100]")]
+    [InlineData("<< /S /GoTo /D 8 0 R >>")]
+    [InlineData("<< /S /GoTo /D (named) >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] /Next null >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] /Unknown true >>")]
+    [InlineData("<< /Type /Other /S /GoTo /D [3 0 R /Fit] >>")]
+    [InlineData("<< /S /GoToR /F (other.pdf) /D [0 /Fit] >>")]
+    [InlineData("<< /S 8 0 R /D [3 0 R /Fit] >>")]
+    public async Task IndirectOpenActionDoesNotQualifyChainsTypesOrDestinations(string opening)
+    {
+        var result = await Run(await Fixture(Build("/OpenAction 7 0 R", false, root: opening, item: "[3 0 R /Fit]")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        if (opening == "99 0 R")
+        {
+            // Existing Navigation.Read resolves this missing chain before opening-view inspection.
+            Assert.NotNull(facts.Basics.ParseError);
+            Assert.NotEqual(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+            Assert.Null(facts.OpeningView);
+        }
+        else
+        {
+            Assert.Null(facts.Basics.ParseError);
+            Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+            Assert.Equal(PdfOpeningZoomKind.Unknown, facts.OpeningView!.OpeningZoom);
+        }
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("/OpenAction 99 0 R")]
+    [InlineData("/OpenAction 7 1 R")]
+    [InlineData("/OpenAction 7 0 R /AA << >>")]
+    [InlineData("/OpenAction 7 0 R /Names << >>")]
+    [InlineData("/OpenAction 7 0 R /AcroForm << /Fields [] >>")]
+    public async Task IndirectOpenActionKeepsMissingGenerationAndOverrideGates(string catalog)
+    {
+        var result = await Run(await Fixture(Build(catalog, false, root: "[3 0 R /Fit]")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        if (catalog is "/OpenAction 99 0 R" or "/OpenAction 7 1 R")
+        {
+            Assert.NotNull(facts.Basics.ParseError);
+            Assert.NotEqual(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+            Assert.Null(facts.OpeningView);
+        }
+        else Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("FitH null")]
+    [InlineData("FitV 0")]
+    [InlineData("FitBV null")]
+    public async Task IndirectOpenActionKeepsSupportedAxisModes(string parameters)
+    {
+        foreach (var action in new[] { false, true })
+        {
+            var destination = "[3 0 R /" + parameters + "]";
+            var opening = action ? "<< /S /GoTo /D " + destination + " >>" : destination;
+            Assert.Equal(CheckStatus.Fail, Assert.Single((await Run(await Fixture(Build("/OpenAction 7 0 R", false, root: opening))))
+                .Checks, item => item.RuleId == RuleId).Status);
+        }
+    }
+
+    [Theory]
+    [InlineData("2016-09-20", CheckStatus.NotEvaluated)]
+    [InlineData("2016-09-21", CheckStatus.Fail)]
+    [InlineData(null, CheckStatus.NotEvaluated)]
+    public async Task IndirectOpenActionKeepsDateAndPartialReport(string? date, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("/OpenAction 7 0 R", false, root: "[3 0 R /Fit]"), date);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task IndirectOpenActionKeepsAllowanceAndCancelledProgress(int remaining)
+    {
+        var fixture = await Fixture(Build("/OpenAction 7 0 R", false, root: "<< /S /GoTo /D [3 0 R /Fit] >>"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfOpeningViewRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        Assert.Equal(remaining, run.FindingCount);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfOpeningViewRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+    }
+
+    [Fact]
+    public async Task IndirectOpenActionKeepsFrozenCaptureAndPageEvidence()
+    {
+        var fixture = await Fixture(Build("/OpenAction 7 0 R", false, root: "[3 0 R /Fit]"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        foreach (var variant in new[] { "hash", "pages", "no-action", "legacy" })
+        {
+            var facts = new PackagePdfFacts(document.Facts!.Basics, [], [], true, true,
+                contentProcessing: variant == "legacy" ? PdfContentProcessingStatus.Unknown : PdfContentProcessingStatus.Processed,
+                openingView: document.Facts.OpeningView! with { HasViewActions = variant != "no-action" },
+                qualifiedPageCount: variant == "pages" ? null : 1);
+            var run = new FdaPdfOpeningViewRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            run.Observe(document with { Facts = facts, CapturedSha256 = variant == "hash" ? new string('0', 64) : document.CapturedSha256 }, 1);
+            Assert.Equal(CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+        }
+    }
+
+    [Fact]
+    public void IndirectOpenActionHonorsObjectBudgetAndPreCancellation()
+    {
+        var bytes = Build("/OpenAction 7 0 R", false, root: "[3 0 R /Fit]");
+        using var stream = new MemoryStream(bytes);
+        Assert.Throws<PdfInspectionLimitException>(() => new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf",
+            new() { MaxPdfObjects = 1 }, CancellationToken.None));
+        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+        using var cancelled = new MemoryStream(bytes);
+        Assert.ThrowsAny<OperationCanceledException>(() => new PdfPigPackageInspector().Inspect(cancelled, "0001/report.pdf", new(), cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData("2b390199bebb1b7cde65926d027120ae576ca304f2628950cc51d2c9e4a3ab8c")]
+    [InlineData("113faa128d34ca5c2b99184da2cf4da2e4359403204289892720c1f73afcae2a")]
+    public async Task IndirectOpenActionRequiresBothArchivedSources(string hash)
+    {
+        var fixture = await Fixture(Build("/OpenAction 7 0 R", false, root: "[3 0 R /Fit]"), missingHash: hash);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single((await Run(fixture)).Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
     [InlineData("FitR -10 -20 100 200", "FitRectangle", false)]
     [InlineData("FitR 0 0 100 100", "FitRectangle", true)]
     [InlineData("FitB", "FitBoundingBox", false)]
@@ -479,25 +647,27 @@ public sealed class FdaPdfOpeningViewRuleTests
     [Theory]
     [InlineData("direct", CheckStatus.Fail)]
     [InlineData("page-aa", CheckStatus.NotEvaluated)]
-    [InlineData("indirect", CheckStatus.NotEvaluated)]
+    [InlineData("indirect", CheckStatus.Fail)]
     [InlineData("goto-direct", CheckStatus.Fail)]
     [InlineData("goto-page-aa", CheckStatus.NotEvaluated)]
-    [InlineData("goto-indirect-action", CheckStatus.NotEvaluated)]
+    [InlineData("goto-indirect-action", CheckStatus.Fail)]
     [InlineData("goto-indirect-destination", CheckStatus.NotEvaluated)]
     [InlineData("goto-wrong-count", CheckStatus.NotEvaluated)]
+    [InlineData("indirect-page-aa", CheckStatus.NotEvaluated)]
+    [InlineData("indirect-wrong-count", CheckStatus.NotEvaluated)]
     public async Task PageActionsAndIndirectOpeningDestinationsRemainUnqualified(string scenario, CheckStatus expected)
     {
         var opening = scenario switch
         {
-            "indirect" or "goto-indirect-action" => "4 0 R",
+            "indirect" or "goto-indirect-action" or "indirect-page-aa" or "indirect-wrong-count" => "4 0 R",
             "goto-indirect-destination" => "<< /S /GoTo /D 4 0 R >>",
             _ when scenario.StartsWith("goto-", StringComparison.Ordinal) => "<< /S /GoTo /D [3 0 R /Fit] >>",
             _ => "[3 0 R /Fit]"
         };
         var objects = new[] {
             "<< /Type /Catalog /Pages 2 0 R /OpenAction " + opening + " >>",
-            "<< /Type /Pages /Kids [3 0 R] /Count " + (scenario == "goto-wrong-count" ? "2" : "1") + " >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> " + (scenario is "page-aa" or "goto-page-aa" ? "/AA << >>" : "") + " >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count " + (scenario is "goto-wrong-count" or "indirect-wrong-count" ? "2" : "1") + " >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> " + (scenario is "page-aa" or "goto-page-aa" or "indirect-page-aa" ? "/AA << >>" : "") + " >>",
             scenario == "goto-indirect-action" ? "<< /S /GoTo /D [3 0 R /Fit] >>" : "[3 0 R /Fit]"
         };
         var text = new StringBuilder("%PDF-1.4\n"); var offsets = new List<int>();
