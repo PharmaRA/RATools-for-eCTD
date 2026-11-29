@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5103第五轮：FitR/FitB系列完整书签动作链（仍Partial，主代理限定只读自审及终态核对通过）。** 5100/5102共享目标事实已提交`f1e2fa9`。本轮实际再次读取Adobe PDF Reference 1.7第648页表8.43（7890代理curl退出0，SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`），与已核表8.2/8.50共同支持完整Next字典/数组递归链中的新目的地语法。新增独立默认关闭allowBoxFit，仅书签调用开启；页面链接调用保持关闭。FitR四有限数值及正宽高，FitB无参数，FitBH/FitBV一个有限数值/null；原完整链遍历、预算、冲突和身份门槛不改。
+
+red五项全败，解析/书签前提通过后预期Fail实际NE；candidate单类 **168/168**（新增44），同构建consumers四类 **180/180**（页面链接动作128、PdfPig17、PDF管线23、交付12），最终五类 **348/348、0失败/跳过**。覆盖链首/尾、字典/数组/三动作/嵌套/间接Next、错误尾部/null/退化矩形、独立开关、工作/深度/链接预算、书签/页面/打开动作隔离、额度、取消和Partial报告。主代理限定只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，QualifiedGuard=`remaining107-qualification-20261121-v3`；Evidence=`.artifacts/local-check/fda5103-fit-box-{red,candidate,consumers}-20261129`，consumers显式BuildFrom=`candidate/build`，精确Filter见各summary.json。红测build0/test1；候选三Build和两组test退出0。构建26/26、各测试5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。五交付输入SHA绑定，两组程序集SHA`01485ef6e527d7962ee60117da08a9636928a94408a72552833a725be3bc56d1`、manifest SHA`2db8801ad6bc72d55f1f4b5e6a462750b7a109eb192c8f92595fcafdbb745334`一致；TRX SHA为`042a235ea17e3dd186889ec72d0c8e4cced8b7cb97057cd2461b959ee14ac1c3`、`924733fae5eeba1404ceb92bf8fca7da3a795e0f15f6bc98398dbff0ecd22b95`。目录167条canonical SHA`70991072291e12ce5a99a37447623331caf4ce5fbe3144b469bd79e0d309db23`合同通过。证据校验副本在`backups/fda5103-fit-box-20261129/evidence/`，两轮实际构建bin/obj仅回收，消费者无新构建。PdfPig-v56，其他版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。5105其他URI依赖保留，5110/5115既有修复不重开；下一5117独立FitR/FitB非继承缩放红测，不随目标事实或动作链支持自动改判。
+
 **FDA5100/5102共享前置：FitR/FitB系列远程书签目标（两条仍Partial，主代理限定只读自审及终态核对通过）。** 5045已提交`a243fbb`。依据本轮实际读取的Adobe PDF Reference 1.7表8.2第582–583页及表8.50第655页，在完整书签树/动作/Filespec身份门槛内扩展文件与页码事实：FitB无坐标，FitBH/FitBV一个有限数值/null，FitR四个有限数值且宽高为正；远程页号必须为非负整数，不接受本地页对象。所有新增参数解析通过原有计数/取消Resolve，null/退化/反向矩形未知。不改变5100/5102消费者算法，文件存在性和完整目标页树分别判断，5103动作链及5117缩放范围不扩展。
 
 red八项全败，解析/书签或目标页树前提通过后预期Fail实际NE。candidate单类 **193/193**（5100新增44），targets三类 **231/231**（5102为119含新增14、5101为58、5115为54），semantics两类 **263/263**（5103为124、5117为139），pipeline三类 **52/52**（PdfPig17、PDF管线23、交付12）。四组共九类 **739/739、0失败/跳过**，非全仓回归。覆盖错误数目/类型/null/矩形、Filespec/父项/范围拒绝、字面文件名、选定历史、损坏/缺失分离、双观察顺序、目标页树、finding额度、解析预算及回调取消。主代理限定只读自审通过，无子代理。

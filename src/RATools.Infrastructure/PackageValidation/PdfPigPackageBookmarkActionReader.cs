@@ -6,7 +6,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 // Counts complete supported action executions, never outline sibling links.
 internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
-    bool allowXyz = false, bool allowAxisFit = false)
+    bool allowXyz = false, bool allowAxisFit = false, bool allowBoxFit = false)
 {
     private readonly HashSet<IndirectReference> _activeReferences = [];
     private readonly HashSet<DictionaryToken> _activeDictionaries = new(ReferenceEqualityComparer.Instance);
@@ -47,6 +47,9 @@ internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> r
                 var mode = Name(array.Data[1]);
                 if (mode == "Fit" && array.Length == 2) { }
                 else if (allowAxisFit && mode is "FitH" or "FitV" && array.Length == 3 && Coordinate(array.Data[2])) { }
+                else if (allowBoxFit && mode == "FitB" && array.Length == 2) { }
+                else if (allowBoxFit && mode is "FitBH" or "FitBV" && array.Length == 3 && Coordinate(array.Data[2])) { }
+                else if (allowBoxFit && mode == "FitR" && array.Length == 6 && Rectangle(array)) { }
                 else if (allowXyz && mode == "XYZ" && array.Length == 5 && Coordinate(array.Data[2]) && Coordinate(array.Data[3]))
                 {
                     var zoom = Resolve(array.Data[4]);
@@ -76,6 +79,12 @@ internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> r
         NumericToken number => double.IsFinite(number.Double),
         _ => false
     };
+    private bool Rectangle(ArrayToken destination) =>
+        Resolve(destination.Data[2]) is NumericToken left && double.IsFinite(left.Double) &&
+        Resolve(destination.Data[3]) is NumericToken bottom && double.IsFinite(bottom.Double) &&
+        Resolve(destination.Data[4]) is NumericToken right && double.IsFinite(right.Double) &&
+        Resolve(destination.Data[5]) is NumericToken top && double.IsFinite(top.Double) &&
+        right.Double > left.Double && top.Double > bottom.Double;
     private void Tick() { token.ThrowIfCancellationRequested(); if (_work-- <= 0) throw new PdfInspectionLimitException("Bookmark action evidence budget exceeded."); }
     private IToken? Resolve(IToken? value) { Tick(); return resolve(value); }
     private string? Name(IToken? value) => (Resolve(value) as NameToken)?.Data;
