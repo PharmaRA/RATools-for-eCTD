@@ -16,6 +16,33 @@ public sealed class FdaPdfOpeningViewRuleTests
     private const string RuleId = "FDA47-5045";
 
     [Theory]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] >>", PdfOpeningZoomKind.FitPage, CheckStatus.Fail)]
+    [InlineData("<< /Type /Action /S /GoTo /D [3 0 R /Fit] >>", PdfOpeningZoomKind.FitPage, CheckStatus.Fail)]
+    [InlineData("<< /S /GoTo /D [3 0 R /XYZ null null 1] >>", PdfOpeningZoomKind.FixedFactor, CheckStatus.Fail)]
+    [InlineData("<< /S /GoTo /D [3 0 R /XYZ 0 100 1.25] >>", PdfOpeningZoomKind.FixedFactor, CheckStatus.Fail)]
+    [InlineData("<< /S /GoTo /D [3 0 R /XYZ null null 0] >>", PdfOpeningZoomKind.Unknown, CheckStatus.NotEvaluated)]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] /Next null >>", PdfOpeningZoomKind.Unknown, CheckStatus.NotEvaluated)]
+    public async Task SingleDirectGoToOpeningActionUsesExplicitDestinationZoom(string action, PdfOpeningZoomKind zoom, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(Build("/OpenAction " + action, false)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.True(facts.OpeningView!.HasViewActions);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(zoom, facts.OpeningView.OpeningZoom);
+        if (expected == CheckStatus.Fail)
+        {
+            var finding = Assert.Single(check.Findings);
+            Assert.Equal("catalog/OpenAction", finding.Location.FieldPath);
+            Assert.Equal(ValidationSeverity.Warning, finding.Severity);
+        }
+        else Assert.Empty(check.Findings);
+    }
+
+    [Theory]
     [InlineData("[3 0 R /Fit]")]
     [InlineData("[3 0 R /XYZ null null 1]")]
     [InlineData("[3 0 R /XYZ 0 100 1.25]")]
@@ -46,7 +73,7 @@ public sealed class FdaPdfOpeningViewRuleTests
     [InlineData("[0 /Fit]")]
     [InlineData("(named)")]
     [InlineData("null")]
-    [InlineData("<< /S /GoTo /D [3 0 R /Fit] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] /Next null >>")]
     [InlineData("[3 0 R /Fit] /AA << >>")]
     [InlineData("[3 0 R /Fit] /Names << >>")]
     [InlineData("[3 0 R /Fit] /AcroForm << /Fields [] >>")]
@@ -58,6 +85,87 @@ public sealed class FdaPdfOpeningViewRuleTests
         Assert.Equal(PdfOpeningZoomKind.Unknown, facts.OpeningView!.OpeningZoom);
         var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
         Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("<< /Type /Other /S /GoTo /D [3 0 R /Fit] >>")]
+    [InlineData("<< /Type null /S /GoTo /D [3 0 R /Fit] >>")]
+    [InlineData("<< /Type (Action) /S /GoTo /D [3 0 R /Fit] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] /Next << /S /GoTo /D [3 0 R /XYZ null null 0] >> >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] /Next [] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] /Unknown true >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] /F (other.pdf) >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] /NewWindow true >>")]
+    [InlineData("<< /S /GoTo /D (named) >>")]
+    [InlineData("<< /S /GoTo /D /named >>")]
+    [InlineData("<< /S /GoTo /D null >>")]
+    [InlineData("<< /S /GoTo >>")]
+    [InlineData("<< /D [3 0 R /Fit] >>")]
+    [InlineData("<< /S (GoTo) /D [3 0 R /Fit] >>")]
+    [InlineData("<< /S null /D [3 0 R /Fit] >>")]
+    [InlineData("<< /S /GoToR /F (other.pdf) /D [0 /Fit] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /XYZ null null null] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /XYZ null null -1] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /XYZ null null (1)] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /XYZ (0) null 1] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit 0] >>")]
+    [InlineData("<< /S /GoTo /D [99 0 R /Fit] >>")]
+    [InlineData("<< /S /GoTo /D [4 0 R /Fit] >>")]
+    [InlineData("<< /S /GoTo /D [0 /Fit] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /FitH 0] >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] >> /AA << >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] >> /Names << >>")]
+    [InlineData("<< /S /GoTo /D [3 0 R /Fit] >> /AcroForm << /Fields [] >>")]
+    public async Task UnqualifiedGoToOpeningActionsDoNotAuthorizeFixedZoom(string action)
+    {
+        var result = await Run(await Fixture(Build("/OpenAction " + action, false)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.Equal(PdfOpeningZoomKind.Unknown, facts.OpeningView!.OpeningZoom);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("2016-09-20", CheckStatus.NotEvaluated)]
+    [InlineData("2016-09-21", CheckStatus.Fail)]
+    [InlineData(null, CheckStatus.NotEvaluated)]
+    public async Task GoToOpeningActionRetainsTheQualifiedPolicyDate(string? date, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(Build("/OpenAction << /S /GoTo /D [3 0 R /Fit] >>", false), date));
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task GoToOpeningActionHonorsAllowanceAndCancellation(int remaining, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("/OpenAction << /S /GoTo /D [3 0 R /Fit] >>", false));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfOpeningViewRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(expected, run.Finish(true)!.Status);
+        Assert.Equal(remaining, run.FindingCount);
+        using var cancellation = new CancellationTokenSource();
+        RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfOpeningViewRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Single(retained!.Findings);
+        Assert.Equal(CheckStatus.Fail, retained.Status);
+    }
+
+    [Fact]
+    public async Task GoToOpeningActionRemainsPartialInDeliveryReport()
+    {
+        var fixture = await Fixture(Build("/OpenAction << /Type /Action /S /GoTo /D [3 0 R /XYZ null null 1.25] >>", false));
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+        Assert.Equal("FixedFactor", Assert.Single(Assert.Single(delivery.Pdf.Checks, item => item.RuleId == RuleId).Findings).Actual);
     }
 
     [Theory]
@@ -121,13 +229,25 @@ public sealed class FdaPdfOpeningViewRuleTests
     [InlineData("direct", CheckStatus.Fail)]
     [InlineData("page-aa", CheckStatus.NotEvaluated)]
     [InlineData("indirect", CheckStatus.NotEvaluated)]
+    [InlineData("goto-direct", CheckStatus.Fail)]
+    [InlineData("goto-page-aa", CheckStatus.NotEvaluated)]
+    [InlineData("goto-indirect-action", CheckStatus.NotEvaluated)]
+    [InlineData("goto-indirect-destination", CheckStatus.NotEvaluated)]
+    [InlineData("goto-wrong-count", CheckStatus.NotEvaluated)]
     public async Task PageActionsAndIndirectOpeningDestinationsRemainUnqualified(string scenario, CheckStatus expected)
     {
+        var opening = scenario switch
+        {
+            "indirect" or "goto-indirect-action" => "4 0 R",
+            "goto-indirect-destination" => "<< /S /GoTo /D 4 0 R >>",
+            _ when scenario.StartsWith("goto-", StringComparison.Ordinal) => "<< /S /GoTo /D [3 0 R /Fit] >>",
+            _ => "[3 0 R /Fit]"
+        };
         var objects = new[] {
-            "<< /Type /Catalog /Pages 2 0 R /OpenAction " + (scenario == "indirect" ? "4 0 R" : "[3 0 R /Fit]") + " >>",
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> " + (scenario == "page-aa" ? "/AA << >>" : "") + " >>",
-            "[3 0 R /Fit]"
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction " + opening + " >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count " + (scenario == "goto-wrong-count" ? "2" : "1") + " >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> " + (scenario is "page-aa" or "goto-page-aa" ? "/AA << >>" : "") + " >>",
+            scenario == "goto-indirect-action" ? "<< /S /GoTo /D [3 0 R /Fit] >>" : "[3 0 R /Fit]"
         };
         var text = new StringBuilder("%PDF-1.4\n"); var offsets = new List<int>();
         for (var index = 0; index < objects.Length; index++)

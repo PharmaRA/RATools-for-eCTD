@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5045第三轮：单一直接GoTo打开动作（仍Partial，主代理限定只读自审及终态核对通过）。** 5038已提交`0edcf93`，5040完整线性化依赖保留。依据前条已核[Adobe PDF Reference 1.7](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf)表3.25/8.2/8.43/8.49，仅扩展补充打开视图读取器：直接动作字典只允许S、可选Type和D，分别要求直接GoTo名称、Action名称与直接目的地数组。复用原Fit/正数有限XYZ、目标页及完整页树资格；Next即使null、额外键、间接动作/目的地、命名目标与其他动作入口保持未知，XYZ零/null不报错。通用导航动作解析器未改。
+
+red六项2过4败，四个真实PDF解析/页树前提通过后明确缩放漏报NE，零倍率与Next两个未知对照通过；candidate七类 **409/409、0失败/跳过**（打开视图147含新增45、线性化80、版本78、内容处理52、PdfPig17、PDF管线23、交付12）。覆盖Type/S/D类型、额外键、Next链、目标页、页树Count、AA/Names/AcroForm、间接输入、日期、额度、取消及Partial报告。原“全部字典动作未知”用例改为Next未资格对照。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda5045-goto-opening-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。7交付/直接依赖输入SHA绑定；manifest SHA`70dff6b1fcaec1e088d0c6c5da236d32066fbef8b3acbec58caec0eee382cfee`、TRX SHA`a6bfb2f874d6120c98e3da8520858de115f6a053d92c429a1ba23befae3d489c`；目录167条canonical SHA`293c40c795a05dff47f6f95cd661e5b1fe2b999098591f4f74650439b250de97`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda5045-goto-opening-*-20261129`和`backups/fda5045-goto-opening-20261129/evidence/`，bin/obj仅回收。PDF-validator-v51、PdfPig-v44，file-v136/XML-stf-v7/lifecycle-v4不变；库存67/56/24、待完整覆盖80、原107完整27不变。5050密码与表单例外身份依赖继续留队；下一5055重复批注路径与独立唯一批注的红测。
+
 **FDA5038第四轮：原始叶ID与报告定位（仍Partial，主代理限定只读自审及终态核对通过）。** 5032已提交`5e9b386`；5034表单身份和5035其他版本声明/PDF-A资格依赖保留。5038在原有逐叶资格门槛中补非空唯一原始ID与派生ID一致、元素/叶NodePath定位一致、报告LeafId一致；冲突叶跳过且不消耗另一合格引用额度。文件名、非年报起始活动、Error级别及其他适用性不变。
 
 red六项1过5败，缺原文/原始ID冲突及三种定位错位均误Fail；candidate八类 **306/306、0失败/跳过**（5038为141含新增26、表单绑定9、表单读取8、区域50、中断16、XML42、文件28、交付12）。覆盖默认/重复ID、同名异命名空间、派生ID和缺失定位、同文件两引用前后顺序下独立finding及零/一条额度。主代理限定只读自审通过，无子代理，candidate即最终证据。

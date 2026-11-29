@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v43";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v44";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -183,8 +183,23 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
             {
                 Count(0);
                 if (catalog.ContainsKey(NameToken.Create("AA")) || catalog.ContainsKey(NameToken.Create("Names")) ||
-                    catalog.ContainsKey(NameToken.Create("AcroForm")) || Get(catalog, "OpenAction") is not ArrayToken destination ||
-                    destination.Length < 2 || destination.Data[0] is not IndirectReferenceToken target ||
+                    catalog.ContainsKey(NameToken.Create("AcroForm"))) return PdfOpeningZoomKind.Unknown;
+                var opening = Get(catalog, "OpenAction");
+                if (opening is DictionaryToken action)
+                {
+                    // PDF Reference Tables 3.25/8.43/8.49: a single GoTo action
+                    // uses its D destination. Next (even null) is not qualified here.
+                    foreach (var key in action.Data.Keys)
+                    {
+                        Count(0);
+                        if (key is not ("Type" or "S" or "D")) return PdfOpeningZoomKind.Unknown;
+                    }
+                    if (Get(action, "S") is not NameToken { Data: "GoTo" } ||
+                        action.ContainsKey(NameToken.Type) && Get(action, "Type") is not NameToken { Data: "Action" })
+                        return PdfOpeningZoomKind.Unknown;
+                    opening = Get(action, "D");
+                }
+                if (opening is not ArrayToken destination || destination.Length < 2 || destination.Data[0] is not IndirectReferenceToken target ||
                     !_pageNumbers.ContainsKey(target.Data) || _pages.Count != document.NumberOfPages || ReadQualifiedPageCount() is null)
                     return PdfOpeningZoomKind.Unknown;
                 foreach (var page in _pages)

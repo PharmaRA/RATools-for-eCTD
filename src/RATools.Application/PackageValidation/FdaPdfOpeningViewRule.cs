@@ -59,7 +59,7 @@ internal static class FdaPdfOpeningViewRule
             {
                 if (remaining <= 0) return;
                 _findings.Add(new(RuleId, CheckStatus.Fail, _rule.Severity, RuleId,
-                    "The qualified direct PDF opening destination selects a fit-page or fixed magnification instead of Default.",
+                    "The qualified PDF opening destination or single direct GoTo action selects a fit-page or fixed magnification instead of Default.",
                     new(_input.Packages.Target.Manifest.SequenceNumber, document.LogicalPath, FieldPath: "catalog/OpenAction", Files: [new(_input.Packages.Target.SourceId, document.LogicalPath)]),
                     "Default magnification", view.OpeningZoom.ToString(),
                     "Ensure PDF opening magnification is set to Default for future submissions."));
@@ -85,7 +85,7 @@ internal static class FdaPdfOpeningViewRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Qualified opening-panel settings and isolated direct OpenAction Fit/positive XYZ magnification are compared. Zero/null XYZ is not a failure. Layout, other opening actions/destinations, inherited link/bookmark zoom, uncertain outlines, history, non-PDF-named contents and pre-4.1 policy remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "Qualified opening-panel settings and isolated direct OpenAction arrays or single direct GoTo actions with Fit/positive XYZ magnification are compared. Zero/null XYZ is not a failure. Layout, chained/indirect/other opening actions and destinations, inherited link/bookmark zoom, uncertain outlines, history, non-PDF-named contents and pre-4.1 policy remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);
