@@ -16,6 +16,82 @@ public sealed class FdaDuplicateFormFileNameRuleTests
     private const string RuleId = "FDA47-5032";
 
     [Theory]
+    [InlineData("valid", CheckStatus.Fail)]
+    [InlineData("missing", CheckStatus.NotEvaluated)]
+    [InlineData("normalized", CheckStatus.NotEvaluated)]
+    [InlineData("default", CheckStatus.NotEvaluated)]
+    [InlineData("conflict", CheckStatus.NotEvaluated)]
+    public async Task DuplicateGroupingRequiresOriginalApplicationType(string variant, CheckStatus expected)
+    {
+        var fixture = await Fixture("duplicate");
+        var lifecycle = ChangeApplicationType(fixture, variant);
+        var regional = Assert.Single(Assert.Single(lifecycle.XmlInspections).Backbones, b => b.Kind == BackboneKind.UsRegional);
+        Assert.True(regional.ReadComplete);
+        Assert.Equal(CheckStatus.Pass, regional.DtdStatus);
+        var check = Direct(fixture, lifecycle)!;
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData("missing", false, 0)]
+    [InlineData("missing", false, 1)]
+    [InlineData("missing", true, 1)]
+    [InlineData("normalized", false, 1)]
+    [InlineData("normalized", true, 1)]
+    [InlineData("conflict", false, 1)]
+    public async Task UnknownApplicationTypeDoesNotHideIndependentDuplicate(string variant, bool later, int remaining)
+    {
+        var fixture = await Fixture("two-duplicate-apps");
+        var lifecycle = ChangeApplicationType(fixture, variant, later);
+        var check = Direct(fixture, lifecycle, remaining)!;
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        if (remaining == 0) Assert.Empty(check.Findings);
+        else
+        {
+            var finding = Assert.Single(check.Findings);
+            Assert.Equal(ValidationSeverity.Info, finding.Severity);
+            Assert.Contains(later ? "/123456;" : "/654321;", finding.Actual);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnknownApplicationTypeCannotJoinAnotherSameNumberGroup(bool later)
+    {
+        var fixture = await Fixture("same-app");
+        var check = Direct(fixture, ChangeApplicationType(fixture, "missing", later))!;
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    private static PackageLifecycleInspection ChangeApplicationType(FixtureData fixture, string variant, bool later = false)
+    {
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var regional = Assert.Single(xml.Backbones, b => b.Kind == BackboneKind.UsRegional);
+        var numbers = regional.Elements.Where(e => e.LocalName == "application-number").ToArray();
+        var number = numbers[later ? 1 : 0];
+        var original = Assert.Single(number.Attributes.Values, a => a.LocalName == "application-type");
+        Assert.False(original.IsDefault);
+        Assert.Equal(original.Value, original.ExplicitValue);
+        var elements = regional.Elements.Select(element => element != number ? element : new ParsedXmlElement(element.NodePath,
+            element.ParentPath, element.Name, element.LocalName, element.NamespaceUri, element.Attributes.Values.Select(attribute =>
+                attribute.LocalName != "application-type" ? attribute : attribute with
+                {
+                    IsDefault = variant == "default",
+                    ExplicitValue = variant switch { "missing" or "default" => null, "normalized" => " " + attribute.Value + " ",
+                        "conflict" => attribute.Value == "fdaat1" ? "fdaat2" : "fdaat1", _ => attribute.ExplicitValue }
+                }), element.Children, element.Text, element.Location));
+        var changed = new ParsedBackbone(regional.LogicalPath, regional.ProfileSnapshotId, regional.Kind, regional.ReadComplete, regional.DtdStatus,
+            regional.DocumentTypeName, regional.SystemIdentifier, regional.PublicIdentifier, elements, regional.Nodes, regional.Leaves,
+            regional.IdIndex.Values.SelectMany(ids => ids), regional.ResolvedAssets);
+        var modified = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, xml.LimitsDigest,
+            xml.Backbones.Select(b => b == regional ? changed : b), xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles);
+        return new(fixture.Input.Packages, fixture.Lifecycle.ProfileSnapshotId, [modified], [], [], [], fixture.Context.Catalog.Digest, fixture.Context.Assets.Digest);
+    }
+
+    [Theory]
     [InlineData("duplicate", CheckStatus.Fail)]
     [InlineData("same-file", CheckStatus.NotEvaluated)]
     [InlineData("attachment", CheckStatus.NotEvaluated)]
@@ -301,6 +377,14 @@ public sealed class FdaDuplicateFormFileNameRuleTests
             else if (scenario == "different-form-type") xml.Descendants("m1-1-forms").Single().Add(secondForm);
             else if (scenario != "shared-single-app") firstForm.Add(secondForm.Elements("leaf"));
             if (scenario == "three-files") firstForm.Add(Form("three", "extra1571.pdf").Elements("leaf"));
+            if (scenario == "two-duplicate-apps")
+            {
+                var other = new XElement(application);
+                other.SetAttributeValue("application-containing-files", "false");
+                other.Descendants("application-number").Single().Value = "654321";
+                foreach (var leaf in other.Descendants("leaf")) leaf.SetAttributeValue("ID", (string?)leaf.Attribute("ID") + "-other");
+                application.AddAfterSelf(other);
+            }
             if (scenario == "later-unknown")
             {
                 var other = new XElement(application);

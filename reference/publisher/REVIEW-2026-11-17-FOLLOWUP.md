@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5032第四轮：申请类型原始证据（仍Partial，主代理限定只读自审及终态核对通过）。** 3078已提交`2a09c29`；5005字体程序、5020/5029/5030实际表单身份依赖保留。仅要求非默认申请类型原始显式值与解析值一致后参与重复文件分组；共享表单绑定器、文件名marker/去重、实际表单身份、Info级别及其他范围不改。
+
+red四项2过2败，缺原文/规范化冲突误Fail，有效显式及默认属性对照通过；candidate八类 **237/237、0失败/跳过**（5032为72含新增13、表单绑定9、表单读取8、区域50、中断16、XML42、文件28、交付12）。覆盖原始值冲突、两个申请前后顺序下独立重复、未知类型不得与同号码另一组拼接、零/一条finding额度。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda5032-raw-application-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，精确Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。7交付/直接依赖输入SHA绑定；manifest SHA`625509fb4e57737a09ad6fdf6e8e9686b3f27ec06f144048ea2f4e442abc579d`、TRX SHA`dfddbc0fadf5f3ec361e5c210c6c49074edb5656f2652966fce59e513caac396`；目录167条canonical SHA`4c8c79ae1aa1896126f595ab4ae2ce75138fc81a00a06bf52dffe0a3e1293a05`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda5032-raw-application-*-20261129`和`backups/fda5032-raw-application-20261129/evidence/`，bin/obj仅回收。file-v135，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。5034实际表单身份、5035其他声明/PDF-A资格依赖保留，现有版本判据未证实新缺口；下一5038原始叶ID与定位一致性红测。
+
 **FDA3078第二轮：节点定位一致性（仍Partial，主代理限定只读自审及终态核对通过）。** 1990已提交`799aa12`；2001/2021/2043实际申报见证、2003其他URI资格及2024–2026剩余适用性继续留队，2002既有恢复诊断和3001/3015/3029已完成项不重开。3078仅在现有元素身份检查中要求Location.NodePath等于实际NodePath，无新增扫描或工作预算变化；区域/扩展/父章节适用性与delete叶存在性判据不变。
 
 red五项2过3败，空章节错误/缺失定位误Fail、有叶章节错误定位误Pass，有效定位两个对照通过；candidate六类 **189/189、0失败/跳过**（3078为42含新增12、生命周期49、中断16、XML42、文件28、交付12）。新增覆盖根/祖先/章节/普通叶/delete叶定位冲突；主代理限定只读自审通过，无子代理，candidate即最终证据。

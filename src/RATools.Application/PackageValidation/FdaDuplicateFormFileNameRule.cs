@@ -75,6 +75,7 @@ internal static class FdaDuplicateFormFileNameRule
                 if (app.Numbers.Count != 1) continue;
                 var number = app.Numbers[0]; var type = number.Type;
                 if (number.Number.Length != 6 || number.Number.Any(c => c is < '0' or > '9') || type is not { IsDefault: false, NamespaceUri: "" } ||
+                    type.ExplicitValue != type.Value ||
                     type.Value is not ("fdaat1" or "fdaat2" or "fdaat3" or "fdaat4")) continue;
                 foreach (var leaf in group.Leaves)
                 {
