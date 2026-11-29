@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA1255第六轮：附条件格式的明确模块排除（仍Partial，主代理限定只读自审及终态核对通过）。** 第231条5217已提交`36b20ec`。按固定顺序复核依赖后，依据本轮实际读取的归档FDA格式9.3第3–7页（SHA`8d5b4f2ef220c16324d83e44cc50595e087ccd44d1db42ebcca4084976abae6b`），仅补DOC/DOCX、M1专用图像/音视频/DTD、XML/XSL、HTML/CSV/ZIP及建模/R包格式在明确排除模块中的Fail。位于列明模块仍未知，不推定用途、中心、子章节或归档副本合规；实际XML模块及原捕获/原始属性/唯一父子身份/日期门槛不变，未增加Pass范围。
+
+red六项全败，真实XML/DTD前提成立后预期Fail实际NE。candidate三类**478/478**（原规则13、实际XML附加行92、证据373），同构建consumers四类**131/131**（XML42、生命周期49、文件28、交付12），共七类**609/609、0失败/跳过**，非全仓回归。覆盖完整扩展名×M2–M5矩阵、列明模块未知、来源/日期/捕获/URI/真实模块、删除及原始属性证据、额度/取消与独立finding顺序。主代理完整差异及直接依赖只读自审通过，无子代理。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，QualifiedGuard=`remaining107-qualification-20261121-v3`；Evidence=`.artifacts/local-check/fda1255-rows-module-exclusions-{red,candidate,consumers}-20261129`；consumers显式BuildFrom=`candidate/build`，精确Filter见summary.json。红测build0/test1；候选三Build及两组test退出0。构建26/26、各测试5/5受保护，树均stopped=true、forcedTreeStop=true，不称全部自然退出。六交付输入匹配manifest；摘要文件未收录于manifest，初次按输入比较报错后已确认缺键，改由独立目录合同验证，不计为已绑定输入。两组程序集SHA`bf8e533aed512cc0642f39f9c977cec9edb561016fe8b1eb00d54b17a5f3af06`、manifest SHA`a4360ee0ebaa5370fddee164cb028350c6095719a77869ea3867b641f50e11d2`一致；TRX SHA分别`829e48fbeb5250220340c0ab434e65132505a9cadaf4fdb8f5becc0fb8f88453`、`79e5535bcd63f7b35e92597f23ae1c137314c9f47f2202749f61eb77e5eecfba`。目录167条canonical SHA`480b3fcf6fce026a1ba21cd22d09bda882c57b8178f1552982978633a4a98603`合同通过。证据校验副本在`backups/fda1255-module-exclusions-20261129/evidence/`，两轮实际构建bin/obj仅回收；消费者复用无新构建。file-v142，PDF-validator-v59/PdfPig-v60不变；库存67/56/24、待完整覆盖80、原107完整27不变。
+
+本轮固定队列中的业务适用性/历史见证/完整STF模型等依赖保持；未重开旧修复。PDF动作读取回调取消候选经实际调用链复核撤回：两个外层Resolve均已在回调后检查取消，未证明生产缺口。5040下一候选须先区分线性化字典必要条件及追加更新例外；已核Adobe PDF Reference 1.7第1028–1029页，不把单独`/L`长度差直接定为不线性化，F.4.6例外尚须核实。两次过宽台账输出截断已改为精确段落读取，不视作完整审阅。
+
 **FDA5217第五轮：FitR/FitB系列页面链接非继承缩放（仍Partial，主代理限定只读自审及终态核对通过）。** 5203已提交`2ceae2a`。依据本轮已核Adobe表8.2/8.50，追加四种页面链接缩放枚举并同步读取/发布过滤/规则消费，复用FitR正面积参数检查；原枚举值、完整页树/批注归属/Filespec/冻结路径唯一性及捕获/来源/日期门槛不变。null轴坐标仅保留位置，null/退化/反向FitR保留未知。
 
 red六项全败，真实解析/完整页树前提通过后预期Fail实际NE；candidate **203/203**（5217新增51），同构建files **194/194**、navigation **290/290**（5202为125、5203为165）、consumers **237/237**（5117为185、PdfPig17、PDF管线23、交付12），最终八类 **924/924、0失败/跳过**，非全仓测试。覆盖参数/null/矩形/范围拒绝、Filespec、日期、额度/取消、新类别/页归属冲突及独立链接保留、捕获/页数/owner冻结事实。5200两处旧“无缩放”对照和5117页面链接范围对照随支持更新，文件/书签结论不变。主代理限定只读自审通过，无子代理。

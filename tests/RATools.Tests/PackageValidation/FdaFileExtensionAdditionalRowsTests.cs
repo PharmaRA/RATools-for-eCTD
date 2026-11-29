@@ -5,6 +5,76 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaFileExtensionAdditionalRowsTests
 {
     [Theory]
+    [InlineData("docx", 3)]
+    [InlineData("mp4", 4)]
+    [InlineData("html", 2)]
+    [InlineData("csv", 4)]
+    [InlineData("py", 3)]
+    [InlineData("xml", 3)]
+    public async Task ExplicitlyExcludedModulesFailWithoutGuessingPermissibleUse(string extension, int module)
+    {
+        var name = "same." + extension;
+        var result = await FdaExtraneousLeafPathRulesTests.Inspect("new", name, null,
+            date: "2025-08-20", contentModule: Heading(module), capturedName: name);
+        var index = Assert.Single(Assert.Single(result.Lifecycle.XmlInspections).Backbones, item => item.LogicalPath == "0001/index.xml");
+        Assert.True(index.ReadComplete); Assert.Equal(CheckStatus.Pass, index.DtdStatus);
+        var check = Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1255");
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal(name, finding.Actual);
+        Assert.Contains(Heading(module), finding.Location.NodePath);
+        Assert.Equal(ValidationSeverity.Warning, finding.Severity);
+    }
+
+    [Theory]
+    [InlineData("same.doc", 2)]
+    [InlineData("same.docx", 2)]
+    [InlineData("same.xml", 4)]
+    [InlineData("same.xsl", 5)]
+    [InlineData("same.html", 5)]
+    [InlineData("same.csv", 5)]
+    [InlineData("same.zip", 5)]
+    [InlineData("same.py", 5)]
+    [InlineData("same.rds", 5)]
+    public async Task ListedModuleDoesNotQualifyUseCenterOrSubsection(string name, int module)
+    {
+        var result = await FdaExtraneousLeafPathRulesTests.Inspect("new", name, null,
+            date: "2025-08-20", contentModule: Heading(module), capturedName: name);
+        var index = Assert.Single(Assert.Single(result.Lifecycle.XmlInspections).Backbones, item => item.LogicalPath == "0001/index.xml");
+        Assert.True(index.ReadComplete); Assert.Equal(CheckStatus.Pass, index.DtdStatus);
+        var check = Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1255");
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == "FDA47-1255").CheckStatus);
+    }
+
+    [Theory]
+    [InlineData("same.MP4", "same.MP4", "valid", "2025-08-20", 5, CheckStatus.Fail)]
+    [InlineData("same.%70y", "same.py", "valid", "2025-08-20", 2, CheckStatus.Fail)]
+    [InlineData("same.csv#part", "same.csv", "valid", "2025-08-20", 3, CheckStatus.Fail)]
+    [InlineData("same.csv?query", "same.csv", "valid", "2025-08-20", 3, CheckStatus.NotEvaluated)]
+    [InlineData("same.py", null, "valid", "2025-08-20", 2, CheckStatus.NotEvaluated)]
+    [InlineData("same.py", "same.py", "missing-format-source", "2025-08-20", 2, CheckStatus.NotEvaluated)]
+    [InlineData("same.py", "same.py", "missing-source", "2025-08-20", 2, CheckStatus.NotEvaluated)]
+    [InlineData("same.py", "same.py", "truncated", "2025-08-20", 2, CheckStatus.NotEvaluated)]
+    [InlineData("same.py", "same.py", "budget", "2025-08-20", 2, CheckStatus.NotEvaluated)]
+    [InlineData("same.py", "same.py", "valid", "2025-08-19", 2, CheckStatus.NotEvaluated)]
+    [InlineData("same.py", "same.py", "valid", null, 2, CheckStatus.NotEvaluated)]
+    [InlineData("m5/same.py", "m5/same.py", "valid", "2025-08-20", 2, CheckStatus.Fail)]
+    [InlineData("m2/same.py", "m2/same.py", "valid", "2025-08-20", 5, CheckStatus.NotEvaluated)]
+    [InlineData("same.unknown", "same.unknown", "valid", "2025-08-20", 2, CheckStatus.NotEvaluated)]
+    public async Task ModuleExclusionsKeepCaptureDateAndActualXmlModule(string href, string? captured, string variant,
+        string? date, int module, CheckStatus expected)
+    {
+        var result = await FdaExtraneousLeafPathRulesTests.Inspect("new", href, null, variant, date, Heading(module), captured);
+        var check = Assert.Single(result.Files.Checks, item => item.RuleId == "FDA47-1255");
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+        Assert.Equal(expected, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == "FDA47-1255").CheckStatus);
+    }
+
+    [Theory]
     [InlineData("css", 2, CheckStatus.Fail)]
     [InlineData("css", 3, CheckStatus.Fail)]
     [InlineData("css", 4, CheckStatus.Pass)]

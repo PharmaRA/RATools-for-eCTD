@@ -131,6 +131,20 @@ internal static class FdaFileExtensionRule
                 ".css" or ".xsd" => module >= 4,
                 ".rmd" or ".json" or ".cas" or ".dat" => module == 5,
                 ".sdf" => module == 3,
+                // Revision 9.3 pp. 3-7: an excluded module is decisive even when
+                // permissible use, center or subsection is unknown. Membership
+                // in a listed module does not establish those other conditions.
+                ".doc" or ".docx" => module == 2 ? null : false,
+                ".bmp" or ".au" or ".avi" or ".flv" or ".fla" or ".f4v" or ".mpg" or ".mpeg" or
+                    ".mp2" or ".mp3" or ".mp4" or ".swf" or ".wav" or ".wma" or ".wmv" or ".dtd" => false,
+                ".xml" or ".xsl" => module >= 4 ? null : false,
+                ".htm" or ".html" or ".csv" or ".zip" or
+                    ".cmp" or ".cmpx" or ".cmpz" or ".wks" or ".wksx" or ".wksz" or ".lbr" or ".lbrx" or ".lbrz" or
+                    ".mdb" or ".pbk" or ".opd" or ".psd" or ".spd" or ".gpsqlite" or ".gpproject" or ".gpsettings" or
+                    ".c" or ".cpp" or ".m" or ".mat" or ".phxproj" or ".py" or ".jl" or ".pumascp" or
+                    ".pksim5" or ".mbp3" or ".pkml" or ".mlxtran" or ".mlxproperties" or ".pkx" or ".pkxproperties" or
+                    ".smlx" or ".smlxproperties" or ".syc" or ".datxplore" or ".lua" or ".ctl" or ".jmd" or ".qmd" or
+                    ".rds" or ".rdb" or ".rdx" or ".rdata" or ".rda" or ".md" or ".rd" => module == 5 ? null : false,
                 _ => null
             };
             if (allowed == true) continue;
@@ -141,7 +155,7 @@ internal static class FdaFileExtensionRule
                 RecommendedAction: "Review the referenced file and its placement in the eCTD backbone."));
         }
         yield return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : CheckStatus.Pass,
-            "Checked selected format rows for target ICH module 2 through 5 content leaves. Regional and remaining file-format rows require separate assessment.", findings);
+            "Checked selected format rows and definite module exclusions for target ICH module 2 through 5 content leaves. Conditional rows in listed modules remain unknown pending subsection, permissible-use, center and archive-copy qualification; regional and remaining scope require separate assessment.", findings);
     }
 
     private static bool Explicit(ParsedXmlElement element, string name, string ns, string? expected, ref int work, CancellationToken token)
