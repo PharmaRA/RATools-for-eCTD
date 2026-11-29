@@ -72,8 +72,10 @@ public sealed class FdaPdfMultipleBookmarkActionsRuleTests
         Assert.Null(facts.Basics.ParseError);
         Assert.Empty(facts.MultipleBookmarkActions);
         Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
-        Assert.Empty(facts.MultipleHyperlinkActions);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5203").Status);
+        if (scenario == "page-link") Assert.Equal(2, Assert.Single(facts.MultipleHyperlinkActions).Count);
+        else Assert.Empty(facts.MultipleHyperlinkActions);
+        Assert.Equal(scenario == "page-link" ? CheckStatus.Fail : CheckStatus.NotEvaluated,
+            Assert.Single(result.Checks, item => item.RuleId == "FDA47-5203").Status);
     }
 
     [Theory]

@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5203第四轮：FitH/FitV完整页面链接动作链（仍Partial，主代理限定只读自审及终态核对通过）。** 5200共享目标事实已提交`9d9e5e8`。仅在页面Link独立身份门槛后的调用显式开启allowAxisFit，复用已资格的动作链语法和完整遍历算法；共享读取器默认开关不变，书签/页面身份分开，不扩展5217缩放策略。依据仍为本轮实际核对的Adobe表8.2/8.43/8.50。
+
+red五项全败，真实解析/完整页树前提通过后动作计数漏报NE；candidate五类 **304/304、0失败/跳过**（超链接多动作128含新增31、书签多动作124、PdfPig17、PDF管线23、交付12）。覆盖字典/数组/嵌套/间接/三动作、错误尾部、空/循环/冲突、隐藏/书签/打开动作范围、finding额度、取消及Partial报告；书签测试中的页面链接旧未知对照随本项支持改为独立5203 finding，不借作书签finding。主代理限定只读自审通过，无子代理，candidate即最终证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，Evidence=`.artifacts/local-check/fda5203-fit-axis-candidate-20261129`、QualifiedGuard=`remaining107-qualification-20261121-v3`，Filter见summary.json。三Build及build/test退出0；两树stopped=true、forcedTreeStop=true，26/26和5/5受保护，不称全部自然退出。7交付/直接依赖输入SHA绑定；manifest SHA`7d47c24a78caa2be21d70a5fd5b3f0ce1e378bbeb00bb17fb1bde462a6374f09`、TRX SHA`772a65ae2e61d729481f242a46fda8d0254359121faa06ed5205286e0655c98b`；目录167条canonical SHA`1740098087aea34b1574f26f32e3ceb9c6656c0ad94cc1c6d715d3cf539ee523`独立合同通过。两轮证据及校验副本位于`.artifacts/local-check/fda5203-fit-axis-*-20261129`和`backups/fda5203-fit-axis-20261129/evidence/`，bin/obj仅回收。PdfPig-v52，其余版本不变；库存67/56/24、待完整覆盖80、原107完整27不变。下一5217页面链接轴向非继承缩放独立红测；其他URI/历史/命名目标等资格仍留队。
+
 **FDA5200共享目标事实：FitH/FitV页面Link目的地（5200/5202仍Partial，主代理限定只读自审及终态核对通过）。** 5117已提交`59c2a0c`。依据已核Adobe表8.2/8.50，在既有完整页树、唯一间接批注归属、有效矩形、页面owner和Filespec门槛内接入三项FitH/FitV目标数组，非负整数页号及有限数值/null坐标；不借书签身份。5201损坏、5202页码、5215绝对路径仍要求各自证据，动作链和缩放读取未改。
 
 red四项全败，真实解析/页树前提通过后漏报NE；candidate **321/322** 唯一失败为新wrong-page-parent对照错误要求解析成功，实际底层已拒绝坏页父引用。仅修测试为ParseError非空、无文件目标且5200未知，不放宽生产门槛。candidate2六类 **322/322**（5200为151含新增43、5201为61、5215为58、PdfPig17、PDF管线23、交付12），consumers同构建三类 **312/312**（5202为111含新增12、5203为97、5217为104），共九类 **634/634、0失败/跳过**。覆盖参数、批注/页身份、Filespec、历史清单、字面路径、损坏/缺失分离、页树、额度及取消；主代理限定只读自审通过，无子代理。
