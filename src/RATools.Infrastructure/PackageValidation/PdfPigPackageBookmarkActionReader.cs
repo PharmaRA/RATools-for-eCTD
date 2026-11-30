@@ -6,7 +6,8 @@ namespace RATools.Infrastructure.PackageValidation;
 
 // Counts complete supported action executions, never outline sibling links.
 internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
-    bool allowXyz = false, bool allowAxisFit = false, bool allowBoxFit = false, bool allowFileSpecification = false)
+    bool allowXyz = false, bool allowAxisFit = false, bool allowBoxFit = false, bool allowFileSpecification = false,
+    Func<IndirectReferenceToken, IToken?>? resolveFileString = null)
 {
     private readonly HashSet<IndirectReference> _activeReferences = [];
     private readonly HashSet<DictionaryToken> _activeDictionaries = new(ReferenceEqualityComparer.Instance);
@@ -42,8 +43,8 @@ internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> r
             string? file;
             if (fileToken is DictionaryToken specification)
             {
-                // Tables 3.41/8.50: qualify only the simple direct dictionary
-                // form, separately enabled by each identity-qualified caller.
+                // Tables 3.41/8.50: qualify only the simple dictionary form,
+                // separately enabled by each identity-qualified caller.
                 if (!allowFileSpecification) return false;
                 foreach (var key in specification.Data.Keys)
                 {
@@ -52,7 +53,17 @@ internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> r
                 }
                 if (Has(specification, "Type") && Get(specification, "Type") is not NameToken { Data: "Filespec" } ||
                     Has(specification, "V") && Get(specification, "V") is not BooleanToken { Data: false }) return false;
-                file = Text(Get(specification, "F"));
+                var fileValue = Get(specification, "F");
+                if (fileValue is IndirectReferenceToken fileReference)
+                {
+                    if (resolveFileString is null) return false;
+                    Tick();
+                    try { fileValue = resolveFileString(fileReference); }
+                    catch (Exception exception) when (exception is not (OperationCanceledException or PackageInputChangedException))
+                    { token.ThrowIfCancellationRequested(); throw; }
+                    token.ThrowIfCancellationRequested();
+                }
+                file = Text(fileValue);
                 if (Has(specification, "UF") && Text(Get(specification, "UF")) != file) return false;
             }
             else file = Text(fileToken);

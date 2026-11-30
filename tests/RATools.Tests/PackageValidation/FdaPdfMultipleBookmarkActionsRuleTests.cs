@@ -21,6 +21,194 @@ public sealed class FdaPdfMultipleBookmarkActionsRuleTests
     [InlineData("dictionary", false, true)]
     [InlineData("array", true, true)]
     [InlineData("indirect", true, true)]
+    public async Task IndirectFileFieldRetainsEveryBookmarkAction(string scenario, bool firstIndirect, bool nextIndirect)
+    {
+        const string file = "<< /Type /Filespec /F 11 0 R >>";
+        var result = await Run(await Fixture(Build(scenario, firstFile: firstIndirect ? file : null,
+            followingFile: nextIndirect ? file : null, referencedFileObject: "(target.pdf)")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.True(facts.Basics.HasBookmarks);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("2", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("<< /F 11 0 R >>", "(target.pdf)")]
+    [InlineData("<< /Type /Filespec /F 11 0 R /UF (target.pdf) >>", "(target.pdf)")]
+    [InlineData("<< /F 11 0 R /V false >>", "(target.pdf)")]
+    [InlineData("<< /F 11 0 R /UF (target.pdf) >>", "<7461726765742e706466>")]
+    public async Task IndirectFileFieldRetainsEquivalentStrings(string file, string value)
+    {
+        var result = await Run(await Fixture(Build("three", "[0 /XYZ null null 0]", "[0 /FitB]", file, file, value)));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Equal("3", Assert.Single(Assert.Single(result.Checks, item => item.RuleId == RuleId).Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("false")]
+    [InlineData("42")]
+    [InlineData("/target")]
+    [InlineData("()")]
+    [InlineData("( )")]
+    [InlineData("[]")]
+    [InlineData("<< /F (target.pdf) >>")]
+    [InlineData("12 0 R")]
+    [InlineData("11 0 R")]
+    public async Task IndirectFileFieldRejectsNonstringsAndReferenceChains(string value)
+    {
+        var result = await Run(await Fixture(Build("dictionary", followingFile: "<< /F 11 0 R >>",
+            referencedFileObject: value, referencedFileTail: "(target.pdf)")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Empty(facts.MultipleBookmarkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("<< /F 11 0 R /UF (other.pdf) >>")]
+    [InlineData("<< /F 11 0 R /UF 11 0 R >>")]
+    [InlineData("<< /F 11 0 R /UF null >>")]
+    [InlineData("<< /F 11 0 R /Type 12 0 R >>")]
+    [InlineData("<< /F 11 0 R /V 12 0 R >>")]
+    [InlineData("<< /F 11 0 R /V true >>")]
+    [InlineData("<< /F 11 0 R /FS /URL >>")]
+    [InlineData("<< /F 11 0 R /EF << >> >>")]
+    [InlineData("<< /F 11 0 R /DOS (target.pdf) >>")]
+    [InlineData("<< /F 11 0 R /Unknown true >>")]
+    public async Task IndirectFileFieldRetainsOtherFieldGates(string file)
+    {
+        var result = await Run(await Fixture(Build("dictionary", followingFile: file,
+            referencedFileObject: "(target.pdf)", referencedFileTail: file.Contains("/Type", StringComparison.Ordinal) ? "/Filespec" : "false")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.MultipleBookmarkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("page-link")]
+    [InlineData("open-action")]
+    [InlineData("bad-parent")]
+    [InlineData("no-title")]
+    [InlineData("conflict")]
+    [InlineData("single")]
+    [InlineData("siblings")]
+    [InlineData("cycle")]
+    public async Task IndirectFileFieldKeepsIndependentCallerAndOutlineScope(string scenario)
+    {
+        const string file = "<< /F 11 0 R >>";
+        var bytes = Build(scenario, firstFile: file, followingFile: file, referencedFileObject: "(target.pdf)");
+        if (scenario is "page-link" or "open-action")
+        {
+            using var stream = new MemoryStream(bytes); using var parsed = PdfDocument.Open(stream);
+            Assert.Equal("target.pdf", Assert.IsType<StringToken>(parsed.Structure.GetObject(new(11, 0))!.Data).Data);
+        }
+        var result = await Run(await Fixture(bytes));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.MultipleBookmarkActions);
+        Assert.Empty(facts.MultipleHyperlinkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5203").Status);
+    }
+
+    [Theory]
+    [InlineData(false, true, 300, 64, 100, null)]
+    [InlineData(true, false, 300, 64, 100, null)]
+    [InlineData(true, true, 300, 64, 100, 3)]
+    [InlineData(true, true, 1, 64, 100, null)]
+    [InlineData(true, true, 300, 0, 100, null)]
+    [InlineData(true, true, 300, 64, 2, null)]
+    public void IndirectFileFieldRequiresIndependentCallbackAndBudgets(bool enabled, bool filespec, int work, int depth, int links, int? expected)
+    {
+        const string file = "<< /F 11 0 R >>";
+        using var stream = new MemoryStream(Build("three", firstFile: file, followingFile: file, referencedFileObject: "(target.pdf)"));
+        using var document = PdfDocument.Open(stream);
+        IToken? Resolve(IToken? value) => value is IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data)?.Data : value;
+        IToken? Once(IndirectReferenceToken reference) => document.Structure.GetObject(reference.Data)?.Data;
+        var item = Assert.IsType<DictionaryToken>(document.Structure.GetObject(new(8, 0))!.Data);
+        var limits = new PackageReadLimits { MaxPdfObjects = work, MaxPdfDepth = depth, MaxPdfLinks = links };
+        Assert.Equal(expected, new PdfPigPackageBookmarkActionReader(Resolve, limits, CancellationToken.None,
+            allowFileSpecification: filespec, resolveFileString: enabled ? Once : null).Read(item));
+    }
+
+    [Theory]
+    [InlineData("string")]
+    [InlineData("null")]
+    [InlineData("wrong")]
+    [InlineData("io")]
+    public void IndirectFileFieldCallbackCancellationCannotBecomeCountOrUnknown(string result)
+    {
+        using var stream = new MemoryStream(Build("dictionary", followingFile: "<< /F 11 0 R >>", referencedFileObject: "(target.pdf)"));
+        using var document = PdfDocument.Open(stream); using var cancellation = new CancellationTokenSource();
+        IToken? Resolve(IToken? value) => value is IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data)?.Data : value;
+        var item = Assert.IsType<DictionaryToken>(document.Structure.GetObject(new(8, 0))!.Data);
+        var calls = 0;
+        IToken? Once(IndirectReferenceToken reference)
+        {
+            calls++; cancellation.Cancel();
+            return result switch { "null" => null, "wrong" => NameToken.Create("wrong"), "io" => throw new IOException("Synthetic read failure"), _ => document.Structure.GetObject(reference.Data)?.Data };
+        }
+        Assert.ThrowsAny<OperationCanceledException>(() => new PdfPigPackageBookmarkActionReader(Resolve, new(), cancellation.Token,
+            allowFileSpecification: true, resolveFileString: Once).Read(item));
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void IndirectFileFieldKeepsOrdinaryFailureSeparateFromInputChange(bool inputChanged)
+    {
+        using var stream = new MemoryStream(Build("dictionary", followingFile: "<< /F 11 0 R >>", referencedFileObject: "(target.pdf)"));
+        using var document = PdfDocument.Open(stream);
+        IToken? Resolve(IToken? value) => value is IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data)?.Data : value;
+        var item = Assert.IsType<DictionaryToken>(document.Structure.GetObject(new(8, 0))!.Data);
+        IToken? Once(IndirectReferenceToken _) => inputChanged ? throw new PackageInputChangedException("Synthetic input change") : throw new IOException("Synthetic read failure");
+        var reader = new PdfPigPackageBookmarkActionReader(Resolve, new(), CancellationToken.None,
+            allowFileSpecification: true, resolveFileString: Once);
+        if (inputChanged) Assert.Throws<PackageInputChangedException>(() => reader.Read(item));
+        else Assert.Null(reader.Read(item));
+    }
+
+    [Theory]
+    [InlineData("2013-04-29", false, CheckStatus.NotApplicable)]
+    [InlineData("2013-04-30", false, CheckStatus.Fail)]
+    [InlineData(null, false, CheckStatus.NotEvaluated)]
+    [InlineData("2026-12-01", true, CheckStatus.NotEvaluated)]
+    public async Task IndirectFileFieldKeepsSourceDateAndPartialReport(string? date, bool missingSource, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("dictionary", firstFile: "<< /F 11 0 R >>", referencedFileObject: "(target.pdf)"), date, missingSource: missingSource);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task IndirectFileFieldKeepsCaptureAllowanceAndCancelledProgress(int remaining)
+    {
+        var fixture = await Fixture(Build("dictionary", firstFile: "<< /F 11 0 R >>", referencedFileObject: "(target.pdf)"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfMultipleBookmarkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        Assert.Equal(remaining, run.FindingCount);
+        var unbound = new FdaPdfMultipleBookmarkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        unbound.Observe(document with { CapturedSha256 = new string('0', 64) }, 1);
+        Assert.Equal(CheckStatus.NotEvaluated, unbound.Finish(false)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfMultipleBookmarkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+    }
+
+    [Theory]
+    [InlineData("dictionary", true, false)]
+    [InlineData("dictionary", false, true)]
+    [InlineData("array", true, true)]
+    [InlineData("indirect", true, true)]
     public async Task SimpleFilespecDictionaryChainsRetainEveryAction(string scenario, bool firstDictionary, bool nextDictionary)
     {
         const string specification = "<< /Type /Filespec /F (target.pdf) >>";
@@ -754,7 +942,7 @@ public sealed class FdaPdfMultipleBookmarkActionsRuleTests
     }
 
     private static byte[] Build(string scenario, string first = "[0 /Fit]", string following = "[0 /Fit]",
-        string? firstFile = null, string? followingFile = null)
+        string? firstFile = null, string? followingFile = null, string? referencedFileObject = null, string? referencedFileTail = null)
     {
         var simple = "<< /S /GoToR /F " + (followingFile ?? "(target.pdf)") + " /D " + following + " >>";
         var next = scenario switch {
@@ -764,12 +952,19 @@ public sealed class FdaPdfMultipleBookmarkActionsRuleTests
             "cycle" => " /Next 9 0 R", "unknown-action" => " /Next << /S /Unknown >>", "wrong-type" => " /Next << /Type /Bogus /S /GoToR /F (target.pdf) /D [0 /Fit] >>",
             "bad-file" => " /Next << /S /GoToR /D [0 /Fit] >>", _ => " /Next " + simple };
         var action = "<< /S /GoToR /F " + (firstFile ?? "(target.pdf)") + " /D " + first + next + " >>";
-        if (scenario == "page-link") return PdfPigPackageInspectorTests.Build("/A " + action);
-        if (scenario == "open-action") return PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/OpenAction " + action);
-        return PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/Outlines 7 0 R",
+        if (scenario is "page-link" or "open-action")
+        {
+            var referenceObjects = referencedFileObject is null ? Array.Empty<string>() : new[] { "null", "null", "null", "null", referencedFileObject };
+            return PdfPigPackageInspectorTests.Build(scenario == "page-link" ? "/A " + action : "/Dest [3 0 R /Fit]",
+                scenario == "open-action" ? "/OpenAction " + action : "", referenceObjects);
+        }
+        var extra = new List<string> {
             "<< /Type /Outlines /First 8 0 R /Last " + (scenario == "siblings" ? "9" : "8") + " 0 R /Count " + (scenario == "siblings" ? "2" : "1") + " >>",
             "<< " + (scenario == "no-title" ? "" : "/Title (bookmark)") + " /Parent " + (scenario == "bad-parent" ? "1" : "7") + " 0 R /A " + action + (scenario == "conflict" ? " /Dest [3 0 R /Fit]" : "") + (scenario == "siblings" ? " /Next 9 0 R" : "") + " >>",
             scenario == "siblings" ? "<< /Title (second) /Parent 7 0 R /Prev 8 0 R /A " + simple + " >>" : scenario == "cycle" ? "<< /S /GoToR /F (target.pdf) /D [0 /Fit] /Next 9 0 R >>" : simple,
-            "<< /Type /Filespec /F (target.pdf) >>");
+            "<< /Type /Filespec /F (target.pdf) >>" };
+        if (referencedFileObject is not null) extra.Add(referencedFileObject);
+        if (referencedFileTail is not null) extra.Add(referencedFileTail);
+        return PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/Outlines 7 0 R", extra.ToArray());
     }
 }
