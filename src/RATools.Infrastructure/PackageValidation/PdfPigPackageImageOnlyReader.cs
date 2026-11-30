@@ -122,10 +122,18 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
             (Resolve(Get(dictionary, "Subtype")) as NameToken)?.Data != "Image" ||
             Resolve(Get(dictionary, "Width")) is not NumericToken { HasDecimalPlaces: false } width || width.Long is < 1 or > 65535 ||
             Resolve(Get(dictionary, "Height")) is not NumericToken { HasDecimalPlaces: false } height || height.Long is < 1 or > 65535 ||
-            Resolve(Get(dictionary, "BitsPerComponent")) is not NumericToken { HasDecimalPlaces: false, Long: 8 }) return false;
+            Resolve(Get(dictionary, "BitsPerComponent")) is not NumericToken { HasDecimalPlaces: false } bits || bits.Long is not (1 or 2 or 4 or 8)) return false;
+        var colorSpace = (Resolve(Get(dictionary, "ColorSpace")) as NameToken)?.Data;
+        if (bits.Long != 8)
+        {
+            // PDF Reference 1.7 pp. 336/340: each packed row starts on a byte
+            // boundary. Padding belongs to each row, not just the entire image.
+            return colorSpace == "DeviceGray" && !HasAny(resources, "ColorSpace") &&
+                ((width.Long * bits.Long + 7) / 8) * height.Long == stream.Data.Length;
+        }
         // PDF Reference 1.7 pp. 243, 336-337: eight-bit CMYK samples have
         // four interleaved bytes. Resource color-space remapping remains unqualified.
-        var components = (Resolve(Get(dictionary, "ColorSpace")) as NameToken)?.Data switch
+        var components = colorSpace switch
         { "DeviceGray" => 1, "DeviceRGB" => 3, "DeviceCMYK" when !HasAny(resources, "ColorSpace") => 4, _ => 0 };
         return components > 0 && width.Long * height.Long * components == stream.Data.Length;
     }
