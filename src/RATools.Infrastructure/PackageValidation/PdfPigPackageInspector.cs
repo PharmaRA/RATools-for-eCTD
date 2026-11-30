@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v70";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v71";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -206,6 +206,14 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                         action.ContainsKey(NameToken.Type) && Get(action, "Type") is not NameToken { Data: "Action" })
                         return PdfOpeningZoomKind.Unknown;
                     opening = Get(action, "D");
+                    if (opening is IndirectReferenceToken destinationReference)
+                    {
+                        // Section 3.2.9 and Table 8.49 permit an indirect D array.
+                        // Resolve one object only; a returned reference is not an array.
+                        Count(0);
+                        opening = document.Structure.GetObject(destinationReference.Data)?.Data;
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
                 }
                 if (opening is not ArrayToken destination || destination.Length < 2 || destination.Data[0] is not IndirectReferenceToken target ||
                     !_pageNumbers.ContainsKey(target.Data) || _pages.Count != document.NumberOfPages || ReadQualifiedPageCount() is null)
