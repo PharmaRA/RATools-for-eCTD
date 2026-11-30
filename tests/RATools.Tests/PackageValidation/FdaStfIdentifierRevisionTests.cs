@@ -12,6 +12,36 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaStfIdentifierRevisionTests
 {
     [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task IdentifierChainCannotBorrowAnUnqualifiedCumulativeLifecycle(int revisions)
+    {
+        var f = await ChainFixture(revisions);
+        var graph = PackageStfBindingReader.Read(f.Packages, f.Lifecycle, f.Context, default);
+        Assert.Equal(revisions + 1, graph.Documents.Count);
+        Assert.True(graph.TargetScopeComplete);
+        Assert.All(graph.Documents, document => Assert.True(document.StructureComplete));
+        var initial = Assert.Single(graph.Documents, document => document.Document.LogicalPath.StartsWith("0000/", StringComparison.Ordinal));
+        Assert.Equal(StfReferenceStatus.Resolved, Assert.Single(initial.References).Status);
+        Assert.All(graph.Documents.Where(document => document != initial), document => Assert.Empty(document.References));
+        var events = f.Lifecycle.Events.Where(item => item.Source.Id == "stf" && item.Source.Operation == "append").ToArray();
+        Assert.Equal(revisions, events.Length);
+        Assert.All(events, item => Assert.Equal(CheckStatus.Pass, item.TargetLeafLookup));
+        Assert.Equal(CheckStatus.Pass, Assert.Single(events, item => item.Source.Address!.SequenceNumber == "0001").Status);
+        var firstUnqualified = Assert.Single(events, item => item.Source.Address!.SequenceNumber == "0002");
+        Assert.Equal(CheckStatus.NotEvaluated, firstUnqualified.Status);
+        Assert.Contains(firstUnqualified.Findings, finding => finding.Code == "APPEND_CHAIN_UNQUALIFIED");
+        Assert.All(events.Where(item => item.Source.Address!.SequenceNumber != "0001"),
+            item => Assert.Equal(CheckStatus.NotEvaluated, item.Status));
+        Assert.Equal(PackageLeafEffectiveness.Current,
+            Assert.Single(f.Lifecycle.States, state => state.Address.LeafId == "content").Effectiveness);
+        Assert.Equal(PackageLeafEffectiveness.Unknown, Assert.Single(f.Lifecycle.States,
+            state => state.Address.LeafId == "stf" && state.Address.SequenceNumber == f.Packages.Target.Manifest.SequenceNumber).Effectiveness);
+        var result = FdaStfLeafAssociationRule.Inspect(f.Packages, f.Lifecycle, f.Context, 10, default)!;
+        Assert.Equal(CheckStatus.NotEvaluated, result.Status); Assert.Empty(result.Findings);
+    }
+
+    [Theory]
     [InlineData("title", CheckStatus.Pass)]
     [InlineData("category", CheckStatus.Pass)]
     [InlineData("unchanged", CheckStatus.NotEvaluated)]
@@ -187,6 +217,26 @@ public sealed class FdaStfIdentifierRevisionTests
 
     private sealed class WorkLimitException : Exception;
     private sealed record FixtureData(PackageInputSet Packages, PackageLifecycleInspection Lifecycle, PackageStandardsContext Context);
+    private static async Task<FixtureData> ChainFixture(int revisions, string scenario = "title")
+    {
+        var snapshot = await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(), new FdaEctd322StandardsProfileProvider())
+            .CaptureAsync("us-fda-ectd-3.2.2");
+        var context = PackageStandardsContext.FromSnapshot(snapshot, selectionDate: new(2026, 12, 1));
+        var app = Guid.NewGuid();
+        var captures = Enumerable.Range(0, revisions + 1).Select(index => new Capture(app,
+            index.ToString("D4", System.Globalization.CultureInfo.InvariantCulture), scenario, chain: true)).ToArray();
+        var current = captures[^1];
+        var history = captures[..^1];
+        var packages = new PackageInputSet(current, new(app, current.Manifest.SequenceNumber, history.Select(capture =>
+            new HistoryBaselineEntry(capture.Manifest.SequenceNumber, HistorySourceKind.ImportedExternal, capture.SourceId,
+                capture.InputDigest, PackageValidationCatalog.UsProfile, HistoryTrustStatus.Unverified))), history);
+        var lifecycle = await new PackageLifecycleInspector(standards: context).InspectAsync(packages, PackageValidationCatalog.UsProfile);
+        Assert.All(lifecycle.XmlInspections.SelectMany(xml => xml.Backbones), document => Assert.Equal(CheckStatus.Pass, document.DtdStatus));
+        Assert.All(lifecycle.XmlInspections.SelectMany(xml => xml.StudyTaggingFiles.Documents), document => Assert.Equal(CheckStatus.Pass, document.DtdStatus));
+        foreach (var capture in captures) capture.Armed = true;
+        return new(packages, lifecycle, context);
+    }
+
     private static async Task<FixtureData> Fixture(string scenario)
     {
         var snapshot = await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(), new FdaEctd322StandardsProfileProvider())
@@ -210,16 +260,18 @@ public sealed class FdaStfIdentifierRevisionTests
     private sealed class Capture : ICapturedPackageInput
     {
         private readonly Dictionary<string, byte[]> _files;
-        public Capture(Guid app, string sequence, string scenario)
+        public Capture(Guid app, string sequence, string scenario, bool chain = false)
         {
-            var current = sequence == "0001";
+            var current = chain ? sequence != "0000" : sequence == "0001";
             var regional = XDocument.Parse(Fda47AttributeRulesTests.Valid());
             regional.Descendants("sequence-number").Single().Value = sequence;
             var seed = new PackageRegionalInspectionTests.MemoryInput(app, sequence, regional.ToString(), PackageValidationCatalog.UsProfile);
             _files = seed.Manifest.Files.ToDictionary(file => file.LogicalPath, file =>
             { using var input = seed.OpenRead(file.LogicalPath); using var output = new MemoryStream(); input.CopyTo(output); return output.ToArray(); }, StringComparer.Ordinal);
             var owner = Leaf("stf", "m4/study/stf.xml", current ? scenario == "replace" ? "replace" : "append" : "new");
-            if (current) owner.SetAttributeValue("modified-file", "../0000/index.xml#" + (scenario == "missing-target" ? "absent" : "stf"));
+            if (current) owner.SetAttributeValue("modified-file", "../" + (chain ?
+                (int.Parse(sequence, System.Globalization.CultureInfo.InvariantCulture) - 1).ToString("D4", System.Globalization.CultureInfo.InvariantCulture) : "0000") +
+                "/index.xml#" + (scenario == "missing-target" ? "absent" : "stf"));
             var section = new XElement("m4-3-literature-references", owner);
             if (!current) section.Add(Leaf("content", "m4/study/report.pdf", "new"));
             if (current && scenario == "multiple-owners") section.Add(Leaf("alias", "m4/study/stf.xml", "new"));
@@ -239,6 +291,7 @@ public sealed class FdaStfIdentifierRevisionTests
                     new XElement("m4-nonclinical-study-reports", section)));
             _files[sequence + "/index.xml"] = Encoding.UTF8.GetBytes(index.ToString());
             var title = current && scenario is not ("unchanged" or "category" or "category-order") ? "Corrected title" : "Original title";
+            if (chain && current) title += " " + sequence;
             var species = current && scenario == "category" ? "mouse" : "rat";
             var categories = "<category name='species' info-type='ich'>" + species + "</category><category name='route-of-admin' info-type='ich'>oral</category>";
             if (current && scenario == "category-removed") categories = "";
