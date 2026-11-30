@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v73";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v74";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -139,7 +139,15 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
         public IReadOnlyList<PdfHyperlinkZoom> NonInheritingHyperlinkZooms { get; private set; } = [];
         public IReadOnlyList<PdfHyperlinkFileTarget> ReadHyperlinkFiles()
         {
-            var reader = new PdfPigPackageHyperlinkReader(Resolve, limits, cancellationToken);
+            var reader = new PdfPigPackageHyperlinkReader(Resolve, limits, cancellationToken, reference =>
+            {
+                // Independently enabled after page-Link identity qualification;
+                // do not substitute the ordinary chain-resolving callback.
+                Count(0);
+                var value = document.Structure.GetObject(reference.Data)?.Data;
+                cancellationToken.ThrowIfCancellationRequested();
+                return value;
+            });
             var files = reader.Read(_pages, _pageNumbers, _qualifiedPageCount, document.Structure.Catalog.CatalogDictionary);
             MultipleHyperlinkActions = reader.MultipleActions;
             ExternalHyperlinks = reader.ExternalHyperlinks;

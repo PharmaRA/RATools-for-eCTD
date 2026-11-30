@@ -5,7 +5,8 @@ using UglyToad.PdfPig.Tokens;
 namespace RATools.Infrastructure.PackageValidation;
 
 // Independent page-Link identity, not a classification inferred from a generic link label.
-internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token)
+internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
+    Func<IndirectReferenceToken, IToken?>? resolveFileString = null)
 {
     private int _work = limits.MaxPdfObjects;
     internal IReadOnlyList<PdfHyperlinkActionCount> MultipleActions { get; private set; } = [];
@@ -62,7 +63,8 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         if (!HasAny(annotation, "A", "Dest", "AA") &&
                             (!Has(annotation, "StructParent") || Get(annotation, "StructParent") is NumericToken { HasDecimalPlaces: false, Long: >= 0 }))
                             inactive.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]", pageIndex + 1)));
-                        if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true, allowFileSpecification: true).Read(annotation) is int count && count > 1)
+                        if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true,
+                            allowFileSpecification: true, resolveFileString: resolveFileString is null ? null : ResolveFileString).Read(annotation) is int count && count > 1)
                             actions.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A", pageIndex + 1, count)));
                         var kind = ReadExternal(annotation, catalog);
                         if (kind is PdfExternalHyperlinkKind.Web or PdfExternalHyperlinkKind.Email)
@@ -215,6 +217,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
     }
 
     private void Tick() { token.ThrowIfCancellationRequested(); if (_work-- <= 0) throw new PdfInspectionLimitException("Hyperlink identity budget exceeded."); }
+    private IToken? ResolveFileString(IndirectReferenceToken value) { Tick(); var result = resolveFileString!(value); token.ThrowIfCancellationRequested(); return result; }
     private IToken? Resolve(IToken? value) { Tick(); var result = resolve(value); token.ThrowIfCancellationRequested(); return result; }
     private string? Name(IToken? value) => (Resolve(value) as NameToken)?.Data;
     private static string? Text(IToken? value) => value switch { StringToken text => text.Data, HexToken text => text.Data, _ => null };
