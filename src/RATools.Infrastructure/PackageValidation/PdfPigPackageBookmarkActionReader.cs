@@ -6,7 +6,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 // Counts complete supported action executions, never outline sibling links.
 internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
-    bool allowXyz = false, bool allowAxisFit = false, bool allowBoxFit = false)
+    bool allowXyz = false, bool allowAxisFit = false, bool allowBoxFit = false, bool allowFileSpecification = false)
 {
     private readonly HashSet<IndirectReference> _activeReferences = [];
     private readonly HashSet<DictionaryToken> _activeDictionaries = new(ReferenceEqualityComparer.Instance);
@@ -38,7 +38,24 @@ internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> r
             action = dictionary;
             if (++_count > limits.MaxPdfLinks || Name(Get(action, "S")) != "GoToR" ||
                 Has(action, "Type") && Name(Get(action, "Type")) != "Action") return false;
-            var file = Text(Resolve(Get(action, "F")));
+            var fileToken = Resolve(Get(action, "F"));
+            string? file;
+            if (fileToken is DictionaryToken specification)
+            {
+                // Tables 3.41/8.50: qualify only the simple direct dictionary
+                // form, separately enabled by each identity-qualified caller.
+                if (!allowFileSpecification) return false;
+                foreach (var key in specification.Data.Keys)
+                {
+                    Tick();
+                    if (key is not ("Type" or "F" or "UF" or "V")) return false;
+                }
+                if (Has(specification, "Type") && Get(specification, "Type") is not NameToken { Data: "Filespec" } ||
+                    Has(specification, "V") && Get(specification, "V") is not BooleanToken { Data: false }) return false;
+                file = Text(Get(specification, "F"));
+                if (Has(specification, "UF") && Text(Get(specification, "UF")) != file) return false;
+            }
+            else file = Text(fileToken);
             if (string.IsNullOrWhiteSpace(file) || file.Any(character => character is < ' ' or > '~')) return false;
             var destination = Resolve(Get(action, "D"));
             if (destination is ArrayToken array)
