@@ -131,7 +131,10 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
         string? file;
         if (rawFile is DictionaryToken specification)
         {
-            if (HasAny(specification, "FS", "EF", "RF", "DOS", "Mac", "Unix", "ID", "V") ||
+            // Table 3.41: explicit nonvolatile false retains ordinary file identity.
+            // Other values, including indirect false, remain independently unqualified.
+            if (HasAny(specification, "FS", "EF", "RF", "DOS", "Mac", "Unix", "ID") ||
+                HasAny(specification, "V") && Get(specification, "V") is not BooleanToken { Data: false } ||
                 Get(specification, "Type") is not null && Name(Get(specification, "Type")) != "Filespec") return;
             file = Text(Resolve(Get(specification, "F")));
             if (Get(specification, "UF") is { } unicode && Text(Resolve(unicode)) != file) return;

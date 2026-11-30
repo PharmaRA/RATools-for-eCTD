@@ -90,15 +90,15 @@ public sealed class FdaPdfBrokenBookmarkRuleTests
     [InlineData("[0 /FitBV 10]")]
     [InlineData("[0 /FitR 0 0 100 100]")]
     [InlineData("[0 /XYZ null null 2]")]
-    public async Task NonvolatileFileIdentityDoesNotExpandZoomQualification(string destination)
+    public async Task NonvolatileFileAndZoomFactsKeepIndependentConsumers(string destination)
     {
         var result = await Run(await Fixture(Build("missing.pdf", destinationOverride: destination,
             fileOverride: "<< /Type /Filespec /F (missing.pdf) /UF (missing.pdf) /V false >>")));
         var facts = Assert.Single(result.Documents).Facts!;
         Assert.Equal("missing.pdf", Assert.Single(facts.BookmarkFiles).FileSpecification);
-        Assert.Empty(facts.NonInheritingBookmarkZooms);
+        Assert.Single(facts.NonInheritingBookmarkZooms);
         Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5117").Status);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5117").Status);
     }
 
     [Theory]
