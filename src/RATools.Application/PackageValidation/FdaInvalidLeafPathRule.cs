@@ -12,7 +12,7 @@ internal static class FdaInvalidLeafPathRule
         cancellationToken.ThrowIfCancellationRequested();
         var rule = context.Catalog.ForProfile(lifecycle.ProfileSnapshotId).SingleOrDefault(item => item.InternalRuleId == RuleId);
         if (rule is null) yield break;
-        const string unknown = "Only explicit local target backbone path defects before the first query/fragment delimiter are qualified. Query/fragment validity, URI schemes/encoding, other XML scopes and historical sources remain unevaluated; no Pass is emitted.";
+        const string unknown = "Only original explicit local target backbone path defects before the first query/fragment delimiter are qualified, including paths whose escapes are all unreserved ASCII. No decoding or normalization is performed. Other encoding, query/fragment validity, URI schemes, other XML scopes and historical sources remain unevaluated; no Pass is emitted.";
         if (rule.AuthorityRuleId != "1102" || rule.RuleVersion != "4.7.1" || rule.SourceId != "fda-validation-criteria-4.7" ||
             !context.Catalog.Sources.TryGetValue(rule.SourceId, out var source) || source.Kind != RuleSourceKind.RegulatorySpecification ||
             source.Version != "4.7" || source.VerificationStatus != "Verified" || source.Sha256 != "2b390199bebb1b7cde65926d027120ae576ca304f2628950cc51d2c9e4a3ab8c" ||
@@ -83,7 +83,7 @@ internal static class FdaInvalidLeafPathRule
                     if (attribute.LocalName == "href" && attribute.NamespaceUri == "http://www.w3c.org/1999/xlink") { href = attribute; count++; }
                 }
                 if (operationCount != 1 || count != 1 || href is not { IsDefault: false, ExplicitValue: { } value } ||
-                    value != href.Value || leaf.Href != value || !HasQualifiedDefect(value)) continue;
+                    value != href.Value || leaf.Href != value || !HasQualifiedDefect(value, ref work, cancellationToken)) continue;
                 findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
                     "An explicitly supplied local leaf path contains a character prohibited by FDA 1102.",
                     leaf.Location with { FieldPath = "@" + href.Name, Line = href.Line, Column = href.Column,
@@ -94,18 +94,42 @@ internal static class FdaInvalidLeafPathRule
         yield return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : CheckStatus.NotEvaluated, unknown, findings);
     }
 
-    private static bool HasQualifiedDefect(string value)
+    private static bool HasQualifiedDefect(string value, ref int work, CancellationToken token)
     {
         // Do not mistake URI scheme, query/fragment text or encoded bytes for a file path.
         // RFC 3986 3.3: the first '?' or '#' ends the path; suffix contents cannot
         // erase an independently known path defect or supply a path defect themselves.
         var boundary = value.IndexOfAny(['?', '#']);
         if (boundary >= 0) value = value[..boundary];
-        if (value.Length == 0 || value.StartsWith('/') || value.Contains('%')) return false;
+        if (value.Length == 0 || value.StartsWith('/')) return false;
         var colon = value.IndexOf(':'); var slash = value.IndexOf('/');
         if (colon >= 0 && (slash < 0 || colon < slash)) return false;
-        return value.IndexOfAny(['\\', ':', '*', '<', '>', '|', ' ']) >= 0;
+        if (value.IndexOfAny(['\\', ':', '*', '<', '>', '|', ' ']) < 0) return false;
+        if (!value.Contains('%')) return true;
+        // RFC 3986 2.1/2.3: unreserved ASCII escapes do not introduce URI
+        // delimiters. Qualify every escape before retaining an original defect;
+        // never decode the path, normalize dot segments or inspect suffix text.
+        for (var index = 0; index < value.Length; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (work-- <= 0) return false;
+            if (value[index] != '%') continue;
+            if (index + 2 >= value.Length) return false;
+            var high = Hex(value[index + 1]); var low = Hex(value[index + 2]);
+            if (high < 0 || low < 0) return false;
+            var decoded = (char)(high * 16 + low);
+            if (!char.IsAsciiLetterOrDigit(decoded) && decoded is not ('-' or '.' or '_' or '~')) return false;
+        }
+        return true;
     }
+
+    private static int Hex(char value) => value switch
+    {
+        >= '0' and <= '9' => value - '0',
+        >= 'A' and <= 'F' => value - 'A' + 10,
+        >= 'a' and <= 'f' => value - 'a' + 10,
+        _ => -1
+    };
 
     private static bool Rooted(ParsedXmlElement element, ParsedXmlElement root, Dictionary<string, ParsedXmlElement> elements,
         int maxDepth, ref int work, CancellationToken token)

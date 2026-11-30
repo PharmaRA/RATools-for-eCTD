@@ -7,6 +7,85 @@ namespace RATools.Tests.PackageValidation;
 
 public sealed class FdaInvalidLeafPathEvidenceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnreservedOctetMatrixRejectsEveryOtherEncodedByte(bool lowerCase)
+    {
+        for (var octet = 0; octet <= 255; octet++)
+        {
+            var value = "m2/%" + octet.ToString(lowerCase ? "x2" : "X2", System.Globalization.CultureInfo.InvariantCulture) + "bad name.pdf";
+            var fixture = await Fixture("valid", value);
+            var check = Assert.Single(FdaInvalidLeafPathRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+            var character = (char)octet;
+            var qualified = char.IsAsciiLetterOrDigit(character) || character is '-' or '.' or '_' or '~';
+            Assert.Equal(qualified ? CheckStatus.Fail : CheckStatus.NotEvaluated, check.Status);
+            if (qualified) Assert.Equal(value, Assert.Single(check.Findings).Actual);
+        }
+    }
+
+    [Theory]
+    [InlineData("valid", CheckStatus.Fail)]
+    [InlineData("default", CheckStatus.NotEvaluated)]
+    [InlineData("no-explicit", CheckStatus.NotEvaluated)]
+    [InlineData("normalized", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-href", CheckStatus.NotEvaluated)]
+    [InlineData("leaf-value-conflict", CheckStatus.NotEvaluated)]
+    [InlineData("operation-normalized", CheckStatus.NotEvaluated)]
+    [InlineData("operation-default-duplicate", CheckStatus.NotEvaluated)]
+    [InlineData("delete", CheckStatus.NotEvaluated)]
+    [InlineData("unread", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-xml", CheckStatus.NotEvaluated)]
+    [InlineData("wrong-rules", CheckStatus.NotEvaluated)]
+    [InlineData("historical-document", CheckStatus.NotEvaluated)]
+    public async Task UnreservedEscapesKeepOriginalBoundEvidence(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario, "m2/%41bad name.pdf");
+        var check = Assert.Single(FdaInvalidLeafPathRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task UnreservedScanRequiresWholePathBudgetButNotSuffix(bool exact, bool suffix)
+    {
+        const string path = "m2/%41bad name.pdf";
+        var fixture = await Fixture("valid", path + (suffix ? "#bad%ZZ name" : ""), workLimit: 11 + path.Length - (exact ? 0 : 1));
+        var check = Assert.Single(FdaInvalidLeafPathRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(exact ? CheckStatus.Fail : CheckStatus.NotEvaluated, check.Status);
+        Assert.Equal(exact ? 1 : 0, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnreservedUnknownEscapeCannotHideIndependentOriginalDefect(bool independentFirst)
+    {
+        var fixture = await Fixture("valid", "m2/%41bad name%2F.pdf", independent: true,
+            independentFirst: independentFirst, independentValue: "m2/bad name.pdf");
+        var check = Assert.Single(FdaInvalidLeafPathRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("independent", Assert.Single(check.Findings).Location.LeafId);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task UnreservedScanKeepsAllowanceAndCancellation(int remaining)
+    {
+        var fixture = await Fixture("valid", "m2/%41bad name.pdf");
+        var check = Assert.Single(FdaInvalidLeafPathRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, remaining, CancellationToken.None));
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        Assert.Equal(remaining, check.Findings.Count);
+        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => FdaInvalidLeafPathRule.Inspect(fixture.Input, fixture.Lifecycle,
+            fixture.Context, 1, cancellation.Token).ToArray());
+    }
+
     private static readonly Lazy<Task<PackageStandardsContext>> Context = new(async () =>
         PackageStandardsContext.FromSnapshot(await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(),
             new FdaEctd322StandardsProfileProvider()).CaptureAsync("us-fda-ectd-3.2.2"), selectionDate: new(2026, 11, 26)));
@@ -160,10 +239,10 @@ public sealed class FdaInvalidLeafPathEvidenceTests
 
     private sealed record FixtureData(Input Input, PackageLifecycleInspection Lifecycle, PackageStandardsContext Context);
     private static async Task<FixtureData> Fixture(string scenario, string value = "m2/bad name.pdf", string? duplicateOperation = null,
-        bool independent = false, bool independentFirst = false)
+        bool independent = false, bool independentFirst = false, int? workLimit = null, string? independentValue = null)
     {
         var context = await Context.Value;
-        var input = new Input(new() { MaxXmlNodes = scenario switch { "budget" => 1, "budget-short" => 10, "budget-exact" => 11, _ => 500000 }, MaxXmlDepth = scenario == "depth" ? 1 : 128 });
+        var input = new Input(new() { MaxXmlNodes = workLimit ?? (scenario switch { "budget" => 1, "budget-short" => 10, "budget-exact" => 11, _ => 500000 }), MaxXmlDepth = scenario == "depth" ? 1 : 128 });
         const string path = "0001/index.xml";
         var profile = context.Assets.ForProfile(PackageValidationCatalog.UsProfile).Single(item => item.Kind == BackboneKind.Ich);
         var operation = scenario == "delete" ? "delete" : scenario == "unknown-operation" ? "other" : "new";
@@ -197,10 +276,11 @@ public sealed class FdaInvalidLeafPathEvidenceTests
         if (independent)
         {
             const string independentPath = "/root/m2/independent";
+            var otherValue = independentValue ?? value;
             elements.Add(Element(independentPath, "/root/m2", "leaf", attributes: [
                 new("operation", "operation", "", "new", false, 3, 1, "new"),
-                new("xlink:href", "href", "http://www.w3c.org/1999/xlink", value, false, 3, 20, value)]));
-            var independentLeaf = leaf with { NodePath = independentPath, Id = "independent", Operation = "new",
+                new("xlink:href", "href", "http://www.w3c.org/1999/xlink", otherValue, false, 3, 20, otherValue)]));
+            var independentLeaf = leaf with { NodePath = independentPath, Id = "independent", Operation = "new", Href = otherValue,
                 Location = leaf.Location with { NodePath = independentPath, LeafId = "independent" } };
             if (independentFirst) leaves.Insert(0, independentLeaf); else leaves.Add(independentLeaf);
         }
