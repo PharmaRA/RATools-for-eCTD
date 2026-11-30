@@ -79,6 +79,16 @@ internal static class FdaRegionalResourceLocationRule
             if (value.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
                 return Uri.TryCreate(value, UriKind.Absolute, out var fileUri) && fileUri.IsFile && fileUri.IsWellFormedOriginalString() &&
                     fileUri.Host.Length == 0 && fileUri.Query.Length == 0 && fileUri.Fragment.Length == 0 && fileUri.AbsolutePath.Length > 0;
+            // RFC 8089 section 2: the literal localhost authority denotes this
+            // machine, exactly as if no authority were present. Do not infer this
+            // from DNS, loopback addresses or System.Uri.IsUnc on Windows.
+            const string localhostPrefix = "file://localhost/";
+            if (value.StartsWith(localhostPrefix, StringComparison.OrdinalIgnoreCase))
+                return value.Length > localhostPrefix.Length && value[localhostPrefix.Length] != '/' &&
+                    Uri.TryCreate(value, UriKind.Absolute, out var localUri) && localUri.IsFile && localUri.IsWellFormedOriginalString() &&
+                    localUri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) && localUri.UserInfo.Length == 0 && localUri.Port == -1 &&
+                    localUri.Query.Length == 0 && localUri.Fragment.Length == 0 && localUri.AbsolutePath.Length > 1 &&
+                    !localUri.AbsolutePath.StartsWith("//", StringComparison.Ordinal);
             if (value.StartsWith('/') || value.Contains(':') || Uri.TryCreate(value, UriKind.Absolute, out _)) return false;
             try { return PackageLogicalPath.ResolveReference(owner, value).LogicalPath is not null; }
             catch (ArgumentException) { return false; }

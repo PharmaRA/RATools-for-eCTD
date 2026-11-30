@@ -16,6 +16,153 @@ public sealed class FdaRegionalResourceLocationRuleTests
     private const string OfficialStyle = "https://www.accessdata.fda.gov/static/eCTD/us-regional.xsl";
 
     [Theory]
+    [InlineData(false, "file://localhost/resources/us-regional-v3-3.dtd")]
+    [InlineData(true, "file://localhost/resources/us-regional.xsl")]
+    [InlineData(true, "FILE://LOCALHOST/C:/resources/us-regional.xsl")]
+    [InlineData(false, "file://LocalHost/resources/us%20regional.dtd")]
+    [InlineData(true, "file://localhost/resources/us%2Dregional.xsl")]
+    public async Task LocalhostAuthorityKeepsExplicitLocalResourceIdentity(bool stylesheet, string value)
+    {
+        var fixture = await Fixture("local");
+        fixture = WithRegional(fixture, document => Copy(document, system: stylesheet ? OfficialDtd : value,
+            instructions: [new("xml-stylesheet", "type='text/xsl' href='" + (stylesheet ? value : OfficialStyle) + "'",
+                new("0001", document.LogicalPath, Line: 2, Column: 1))]));
+        var regional = Assert.Single(fixture.Xml.Backbones, document => document.Kind == BackboneKind.UsRegional);
+        Assert.True(regional.ReadComplete); Assert.Single(regional.Elements, element => element.ParentPath is null);
+        var check = Direct(fixture)!;
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal(stylesheet ? "xml-stylesheet/@href" : "doctype/system", finding.Location.FieldPath);
+        Assert.Equal(value, finding.Actual);
+        Assert.Equal(ValidationSeverity.Error, finding.Severity);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocalhostActualStylesheetPiIsReportedWithoutResourceAccess(bool tailDamage)
+    {
+        var fixture = await Fixture(tailDamage ? "localhost-style-tail" : "localhost-style");
+        var regional = Assert.Single(fixture.Xml.Backbones, document => document.Kind == BackboneKind.UsRegional);
+        Assert.Equal(!tailDamage, regional.ReadComplete);
+        Assert.Contains(tailDamage ? regional.PartialProcessingInstructions : regional.ProcessingInstructions,
+            instruction => instruction.Data.Contains("file://localhost/resources/us-regional.xsl", StringComparison.Ordinal));
+        var check = Direct(fixture)!;
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal(2, check.Findings.Count);
+        Assert.Equal("file://localhost/resources/us-regional.xsl",
+            Assert.Single(check.Findings, finding => finding.Location.FieldPath == "xml-stylesheet/@href").Actual);
+    }
+
+    [Theory]
+    [InlineData("file://localhost.example.invalid/resources/style.xsl")]
+    [InlineData("file://localhost./resources/style.xsl")]
+    [InlineData("file://%6cocalhost/resources/style.xsl")]
+    [InlineData("file://127.0.0.1/resources/style.xsl")]
+    [InlineData("file://[::1]/resources/style.xsl")]
+    [InlineData("file://localhost:80/resources/style.xsl")]
+    [InlineData("file://user@localhost/resources/style.xsl")]
+    [InlineData("file://localhost//server/share/style.xsl")]
+    [InlineData("file://localhost/")]
+    [InlineData("file://localhost")]
+    [InlineData("file://localhost/resources/style.xsl?version=1")]
+    [InlineData("file://localhost/resources/style.xsl#part")]
+    [InlineData("file://localhost/resources/%ZZ.xsl")]
+    [InlineData("file://localhost/resources/us regional.xsl")]
+    [InlineData(" file://localhost/resources/style.xsl")]
+    [InlineData("file://localhost/resources/style.xsl ")]
+    [InlineData("file://localhost/C:\\resources\\style.xsl")]
+    public async Task LocalhostDoesNotQualifyOtherAuthoritiesOrMalformedForms(string value)
+    {
+        var fixture = await Fixture("local");
+        fixture = WithRegional(fixture, document => Copy(document, system: value,
+            instructions: [new("xml-stylesheet", "href='" + OfficialStyle + "'", new("0001", document.LogicalPath))]));
+        var check = Direct(fixture)!;
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("2015-06-14", "valid", CheckStatus.NotApplicable)]
+    [InlineData("2025-03-30", "valid", CheckStatus.NotEvaluated)]
+    [InlineData("2025-03-31", "valid", CheckStatus.Fail)]
+    [InlineData(null, "valid", CheckStatus.NotEvaluated)]
+    [InlineData("2026-12-01", "missing-m1", CheckStatus.NotEvaluated)]
+    [InlineData("2026-12-01", "missing-criteria", CheckStatus.NotEvaluated)]
+    public async Task LocalhostKeepsSourceDateQualification(string? date, string variant, CheckStatus expected)
+    {
+        var fixture = await Fixture("localhost-style", date, variant);
+        Assert.Equal(expected, Direct(fixture)!.Status);
+    }
+
+    [Theory]
+    [InlineData("input")]
+    [InlineData("assets")]
+    [InlineData("profile")]
+    [InlineData("duplicate")]
+    [InlineData("no-root")]
+    [InlineData("root-location")]
+    [InlineData("pi-location")]
+    public async Task LocalhostKeepsCapturedRegionalAndPiIdentity(string scenario)
+    {
+        var fixture = await Fixture("localhost-style");
+        fixture = WithRegional(fixture, document => Copy(document, system: OfficialDtd));
+        if (scenario is "input" or "assets" or "profile" or "duplicate")
+        {
+            var xml = fixture.Xml;
+            fixture = WithXml(fixture, new(scenario == "input" ? "other" : xml.InputDigest,
+                scenario == "profile" ? "other" : xml.ProfileSnapshotId, scenario == "assets" ? "other" : xml.AssetManifestDigest,
+                xml.LimitsDigest, xml.Backbones, xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles), scenario == "duplicate");
+        }
+        if (scenario is "no-root" or "root-location") fixture = WithRegional(fixture, document => Copy(document,
+            elements: scenario == "no-root" ? [] : document.Elements.Select(element => element.ParentPath is null ?
+                new ParsedXmlElement(element.NodePath, null, element.Name, element.LocalName, element.NamespaceUri,
+                    element.Attributes.Values, element.Children, element.Text, element.Location with { LogicalPath = "0001/other.xml" }) : element)));
+        if (scenario == "pi-location") fixture = WithRegional(fixture, document => Copy(document,
+            instructions: [new("xml-stylesheet", "href='file://localhost/resources/style.xsl'", new("0001", "0001/other.xml"))]));
+        Assert.Equal(CheckStatus.NotEvaluated, Direct(fixture)!.Status);
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated, 0)]
+    [InlineData(1, CheckStatus.Fail, 1)]
+    [InlineData(2, CheckStatus.Fail, 2)]
+    public async Task LocalhostRetainsSeparateDtdAndPiAllowance(int remaining, CheckStatus expected, int count)
+    {
+        var fixture = await Fixture("localhost-style");
+        fixture = WithRegional(fixture, document => Copy(document, system: "file://localhost/resources/regional.dtd"));
+        var check = Direct(fixture, remaining)!;
+        Assert.Equal(expected, check.Status); Assert.Equal(count, check.Findings.Count);
+        if (count > 0) Assert.Equal("doctype/system", check.Findings[0].Location.FieldPath);
+        if (count == 2) Assert.Equal("xml-stylesheet/@href", check.Findings[1].Location.FieldPath);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocalhostCancellationKeepsInitialOrKnownFailure(bool afterFailure)
+    {
+        var fixture = await Fixture("localhost-style");
+        fixture = WithRegional(fixture, document => Copy(document, system: OfficialDtd));
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        Assert.ThrowsAny<OperationCanceledException>(() => Direct(fixture, token: cancellation.Token,
+            progress: check => { retained = check; if (!afterFailure || check.Status == CheckStatus.Fail) cancellation.Cancel(); }));
+        Assert.Equal(afterFailure ? CheckStatus.Fail : CheckStatus.NotEvaluated, retained!.Status);
+    }
+
+    [Fact]
+    public async Task LocalhostReportKeepsPartialAndIndependentLocalFailure()
+    {
+        var fixture = await Fixture("localhost-style");
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(new(fixture.Packages), PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, check => check.RuleId == RuleId).CheckStatus);
+        Assert.Equal(2, Assert.Single(delivery.Files.Checks, check => check.RuleId == RuleId).Findings.Count);
+        var changed = WithRegional(fixture, document => Copy(document, system: "file://localhost:80/resources/invalid.dtd"));
+        Assert.Equal("xml-stylesheet/@href", Assert.Single(Direct(changed)!.Findings).Location.FieldPath);
+    }
+
+    [Theory]
     [InlineData("tail", "../../util/style/us-regional.xsl")]
     [InlineData("file-style-tail", "file:///resources/us-regional.xsl")]
     public async Task ObservedStylesheetViolationSurvivesLaterXmlTailDamage(string scenario, string expectedHref)
@@ -329,7 +476,8 @@ public sealed class FdaRegionalResourceLocationRuleTests
             const string stylePi = "<?xml-stylesheet type='text/xsl' href='../../util/style/us-regional.xsl'?>";
             if (scenario is not ("no-pi-tail" or "late-pi-tail")) regional = regional.Insert(regional.IndexOf("<!DOCTYPE", StringComparison.Ordinal), stylePi);
             if (scenario is "file-style" or "file-style-tail") regional = regional.Replace("../../util/style/us-regional.xsl", "file:///resources/us-regional.xsl", StringComparison.Ordinal);
-            if (scenario is "tail" or "file-style-tail") regional = regional[..^8];
+            if (scenario is "localhost-style" or "localhost-style-tail") regional = regional.Replace("../../util/style/us-regional.xsl", "file://localhost/resources/us-regional.xsl", StringComparison.Ordinal);
+            if (scenario is "tail" or "file-style-tail" or "localhost-style-tail") regional = regional[..^8];
             if (scenario is "no-pi-tail" or "late-pi-tail") regional = regional[..^8] + (scenario == "late-pi-tail" ? stylePi : "");
             _files["0001/m1/us/us-regional.xml"] = Encoding.UTF8.GetBytes(regional);
             Manifest = new(app, "0001", _files.Select(file => new PackageInputFile(file.Key, file.Value.Length, Convert.ToHexString(SHA256.HashData(file.Value)).ToLowerInvariant(), Convert.ToHexString(MD5.HashData(file.Value)).ToLowerInvariant())), [], [], []);
