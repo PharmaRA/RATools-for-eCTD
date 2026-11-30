@@ -120,7 +120,8 @@ public sealed class FdaPdfBookmarkZoomRuleTests
         var facts = Assert.Single(result.Documents).Facts!;
         Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.NonInheritingBookmarkZooms);
         Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5217").Status);
+        Assert.Equal(scenario == "page-link" ? CheckStatus.Fail : CheckStatus.NotEvaluated,
+            Assert.Single(result.Checks, item => item.RuleId == "FDA47-5217").Status);
     }
 
     [Theory]

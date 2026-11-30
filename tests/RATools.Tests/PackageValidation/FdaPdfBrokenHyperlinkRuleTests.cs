@@ -97,16 +97,16 @@ public sealed class FdaPdfBrokenHyperlinkRuleTests
     [InlineData("[0 /FitBV 10]")]
     [InlineData("[0 /FitR 0 0 100 100]")]
     [InlineData("[0 /XYZ null null 2]")]
-    public async Task NonvolatilePageFileIdentityDoesNotExpandZoomOrChain(string destination)
+    public async Task NonvolatilePageFileAndZoomFactsKeepIndependentConsumers(string destination)
     {
         var result = await Run(await Fixture(Build("missing.pdf", destination: destination,
             specification: "<< /Type /Filespec /F (missing.pdf) /UF (missing.pdf) /V false >>")));
         var facts = Assert.Single(result.Documents).Facts!;
         Assert.Null(facts.Basics.ParseError);
         Assert.Equal("missing.pdf", Assert.Single(facts.HyperlinkFiles).FileSpecification);
-        Assert.Empty(facts.NonInheritingHyperlinkZooms); Assert.Empty(facts.MultipleHyperlinkActions);
+        Assert.Single(facts.NonInheritingHyperlinkZooms); Assert.Empty(facts.MultipleHyperlinkActions);
         Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5217").Status);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5217").Status);
     }
 
     [Theory]

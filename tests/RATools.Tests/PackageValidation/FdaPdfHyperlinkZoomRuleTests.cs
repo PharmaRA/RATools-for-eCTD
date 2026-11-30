@@ -18,6 +18,170 @@ public sealed class FdaPdfHyperlinkZoomRuleTests
     private const string RuleId = "FDA47-5217";
 
     [Theory]
+    [InlineData("[0 /Fit]", "FitPage")]
+    [InlineData("[0 /XYZ null null 1.25]", "FixedFactor")]
+    [InlineData("[0 /FitBH null]", "FitBoundingWidth")]
+    [InlineData("[0 /FitR 0 0 100 100]", "FitRectangle")]
+    [InlineData("[0 /FitH null]", "FitWidth")]
+    [InlineData("[0 /FitV 10]", "FitHeight")]
+    [InlineData("[0 /FitB]", "FitBoundingBox")]
+    [InlineData("[0 /FitBV null]", "FitBoundingHeight")]
+    public async Task NonvolatileFilespecKeepsExplicitPageZoom(string destination, string actual)
+    {
+        var result = await Run(await Fixture(Build(destination,
+            specification: "<< /Type /Filespec /F (target.pdf) /UF (target.pdf) /V false >>")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Equal("target.pdf", Assert.Single(facts.HyperlinkFiles).FileSpecification);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal("page[1]/annotation[1]/A/D", finding.Location.FieldPath);
+        Assert.Equal(actual, finding.Actual);
+        Assert.Equal(ValidationSeverity.Warning, finding.Severity);
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("null")]
+    [InlineData("0")]
+    [InlineData("(false)")]
+    [InlineData("/false")]
+    [InlineData("[]")]
+    [InlineData("6 0 R")]
+    public async Task NonvolatilePageZoomDoesNotInferFalseFromOtherValues(string value)
+    {
+        var result = await Run(await Fixture(Build("[0 /Fit]", specification: "<< /F (target.pdf) /V " + value + " >>")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.NonInheritingHyperlinkZooms);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("/FS /URL")]
+    [InlineData("/EF << >>")]
+    [InlineData("/RF << >>")]
+    [InlineData("/DOS (target.pdf)")]
+    [InlineData("/Mac (target.pdf)")]
+    [InlineData("/Unix (target.pdf)")]
+    [InlineData("/ID [(one) (two)]")]
+    [InlineData("/Type /Other")]
+    [InlineData("/UF (other.pdf)")]
+    [InlineData("/UF null")]
+    public async Task NonvolatilePageZoomKeepsOtherFileVariantsUnknown(string entries)
+    {
+        var result = await Run(await Fixture(Build("[0 /Fit]", specification: "<< /F (target.pdf) /V false " + entries + " >>")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.NonInheritingHyperlinkZooms);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("[0 /XYZ null null 0]", "link")]
+    [InlineData("[0 /XYZ null null null]", "link")]
+    [InlineData("[0 /XYZ null null -1]", "link")]
+    [InlineData("[0 /Fit 1]", "link")]
+    [InlineData("[0 /FitR null 0 100 100]", "link")]
+    [InlineData("[0 /FitR 0 0 0 100]", "link")]
+    [InlineData("[0 /FitBH]", "link")]
+    [InlineData("[0 /FitBV false]", "link")]
+    [InlineData("[-1 /Fit]", "link")]
+    [InlineData("[0.5 /Fit]", "link")]
+    [InlineData("(named)", "link")]
+    [InlineData("[3 0 R /Fit]", "internal")]
+    [InlineData("[0 /Fit]", "bookmark")]
+    [InlineData("[0 /Fit]", "open-action")]
+    [InlineData("[0 /Fit]", "next-action")]
+    [InlineData("[0 /Fit]", "conflict")]
+    [InlineData("[0 /Fit]", "wrong-page")]
+    [InlineData("[0 /Fit]", "wrong-type")]
+    [InlineData("[0 /Fit]", "hidden")]
+    public async Task NonvolatilePageZoomKeepsDestinationAndScopeQualification(string destination, string scenario)
+    {
+        var result = await Run(await Fixture(Build(destination, scenario, "<< /F (target.pdf) /V false >>")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.NonInheritingHyperlinkZooms);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("2013-04-29", CheckStatus.NotApplicable)]
+    [InlineData("2016-09-20", CheckStatus.NotEvaluated)]
+    [InlineData("2016-09-21", CheckStatus.Fail)]
+    [InlineData(null, CheckStatus.NotEvaluated)]
+    public async Task NonvolatilePageZoomKeepsDateQualifiedPartialReport(string? date, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("[0 /Fit]", specification: "<< /F (target.pdf) /V false >>"), date);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData("2b390199bebb1b7cde65926d027120ae576ca304f2628950cc51d2c9e4a3ab8c")]
+    [InlineData("113faa128d34ca5c2b99184da2cf4da2e4359403204289892720c1f73afcae2a")]
+    public async Task NonvolatilePageZoomStillRequiresBothArchivedSources(string missingHash)
+    {
+        var result = await Run(await Fixture(Build("[0 /Fit]", specification: "<< /F (target.pdf) /V false >>"), missingHash: missingHash));
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task NonvolatilePageZoomKeepsCaptureAllowanceAndCancelledFailure(int remaining)
+    {
+        var fixture = await Fixture(Build("[0 /Fit]", specification: "<< /F (target.pdf) /V false >>"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfHyperlinkZoomRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        Assert.Equal(remaining, run.FindingCount);
+        var unbound = new FdaPdfHyperlinkZoomRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        unbound.Observe(document with { CapturedSha256 = new string('0', 64) }, 1);
+        Assert.Equal(CheckStatus.NotEvaluated, unbound.Finish(false)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfHyperlinkZoomRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status); Assert.Single(retained.Findings);
+    }
+
+    [Theory]
+    [InlineData("qualified", 1)]
+    [InlineData("indirect-false", 0)]
+    [InlineData("duplicate", 0)]
+    [InlineData("budget", 0)]
+    [InlineData("cancel", 0)]
+    public void NonvolatilePageZoomKeepsReaderIdentityBudgetAndCancellation(string scenario, int expected)
+    {
+        static DictionaryToken Dictionary(params (string Key, IToken Value)[] pairs) => new(pairs.ToDictionary(pair => NameToken.Create(pair.Key), pair => pair.Value));
+        var annotationRef = new IndirectReferenceToken(new(6, 0));
+        var volatileRef = new IndirectReferenceToken(new(7, 0));
+        var specification = Dictionary(("F", new StringToken("target.pdf")),
+            ("V", scenario == "indirect-false" ? volatileRef : BooleanToken.False));
+        var action = Dictionary(("S", NameToken.Create("GoToR")), ("F", specification),
+            ("D", new ArrayToken([new NumericToken(0), NameToken.Create("Fit")])));
+        var annotation = Dictionary(("Subtype", NameToken.Create("Link")), ("A", action),
+            ("Rect", new ArrayToken([new NumericToken(0), new NumericToken(0), new NumericToken(10), new NumericToken(10)])));
+        var page = Dictionary(("Annots", new ArrayToken(scenario == "duplicate" ? [annotationRef, annotationRef] : [annotationRef])));
+        using var cancellation = new CancellationTokenSource();
+        IToken? Resolve(IToken? value)
+        {
+            if (scenario == "cancel") cancellation.Cancel();
+            return value is not IndirectReferenceToken reference ? value : reference.Data == volatileRef.Data ? BooleanToken.False : annotation;
+        }
+        var reader = new PdfPigPackageHyperlinkReader(Resolve, new() { MaxPdfObjects = scenario == "budget" ? 1 : 200 }, cancellation.Token);
+        var pages = new Dictionary<IndirectReference, int> { [new(3, 0)] = 1 };
+        if (scenario == "cancel") Assert.ThrowsAny<OperationCanceledException>(() => reader.Read([page], pages, 1));
+        else { reader.Read([page], pages, 1); Assert.Equal(expected, reader.NonInheritingZooms.Count); }
+    }
+
+    [Theory]
     [InlineData("[0 /FitR -10 -20 100 200]", "link", "FitRectangle")]
     [InlineData("[0 /FitB]", "link", "FitBoundingBox")]
     [InlineData("[0 /FitBH null]", "link", "FitBoundingWidth")]
@@ -334,7 +498,7 @@ public sealed class FdaPdfHyperlinkZoomRuleTests
     [InlineData("<< /F (target.pdf) /FS /URL >>", CheckStatus.NotEvaluated)]
     [InlineData("<< /F (target.pdf) /EF << >> >>", CheckStatus.NotEvaluated)]
     [InlineData("<< /F (target.pdf) /DOS (target.pdf) >>", CheckStatus.NotEvaluated)]
-    [InlineData("<< /F (target.pdf) /V false >>", CheckStatus.NotEvaluated)]
+    [InlineData("<< /F (target.pdf) /V false >>", CheckStatus.Fail)]
     public async Task FileDictionaryMustHaveUnambiguousQualifiedIdentity(string specification, CheckStatus expected)
     {
         var result = await Run(await Fixture(Build("[0 /XYZ null null 1]", specification: specification)));

@@ -134,7 +134,10 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
         string? file;
         if (rawFile is DictionaryToken specification)
         {
-            if (HasAny(specification, "FS", "EF", "RF", "DOS", "Mac", "Unix", "ID", "V") ||
+            // Table 3.41: direct false retains the ordinary nonvolatile identity.
+            // Other values and indirect false remain outside this zoom qualification.
+            if (HasAny(specification, "FS", "EF", "RF", "DOS", "Mac", "Unix", "ID") ||
+                Has(specification, "V") && Get(specification, "V") is not BooleanToken { Data: false } ||
                 Has(specification, "Type") && Name(Get(specification, "Type")) != "Filespec") return PdfHyperlinkZoomKind.Unknown;
             file = Text(Resolve(Get(specification, "F")));
             if (Get(specification, "UF") is { } unicode && Text(Resolve(unicode)) != file) return PdfHyperlinkZoomKind.Unknown;
