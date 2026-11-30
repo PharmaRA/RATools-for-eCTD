@@ -91,7 +91,10 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         var file = Resolve(Get(action, "F")); string? specification;
                         if (file is DictionaryToken dictionary)
                         {
-                            if (HasAny(dictionary, "FS", "EF", "RF", "DOS", "Mac", "Unix", "ID", "V") ||
+                            // Table 3.41: only direct nonvolatile false extends this
+                            // file-target branch; action chains and zoom stay independent.
+                            if (HasAny(dictionary, "FS", "EF", "RF", "DOS", "Mac", "Unix", "ID") ||
+                                Has(dictionary, "V") && Get(dictionary, "V") is not BooleanToken { Data: false } ||
                                 Has(dictionary, "Type") && Name(Get(dictionary, "Type")) != "Filespec") continue;
                             specification = Text(Resolve(Get(dictionary, "F")));
                             if (Get(dictionary, "UF") is { } unicode && Text(Resolve(unicode)) != specification) continue;
