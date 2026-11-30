@@ -18,6 +18,168 @@ public sealed class FdaPdfBrokenBookmarkRuleTests
     private const string RuleId = "FDA47-5100";
 
     [Theory]
+    [InlineData("[0 /Fit]")]
+    [InlineData("[0 /XYZ null null 0]")]
+    [InlineData("(target)")]
+    [InlineData("/target")]
+    public async Task ExplicitNonvolatileFilespecRetainsMissingBookmarkTarget(string destination)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", destinationOverride: destination,
+            fileOverride: "<< /Type /Filespec /F (missing.pdf) /V false >>")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.True(facts.Basics.HasBookmarks);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("0001/missing.pdf", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("null")]
+    [InlineData("0")]
+    [InlineData("(false)")]
+    [InlineData("/false")]
+    [InlineData("[]")]
+    [InlineData("6 0 R")]
+    public async Task NonvolatileDoesNotInferFalseFromOtherValues(string value)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", fileOverride: "<< /F (missing.pdf) /V " + value + " >>")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.BookmarkFiles);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("/FS /URL")]
+    [InlineData("/EF << >>")]
+    [InlineData("/RF << >>")]
+    [InlineData("/DOS (other.pdf)")]
+    [InlineData("/Mac (other.pdf)")]
+    [InlineData("/Unix (other.pdf)")]
+    [InlineData("/ID [(one) (two)]")]
+    [InlineData("/Type /Other")]
+    [InlineData("/UF (other.pdf)")]
+    public async Task NonvolatileDoesNotQualifyOtherFileSpecificationVariants(string entries)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", fileOverride: "<< /F (missing.pdf) /V false " + entries + " >>")));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("bad-parent")]
+    [InlineData("no-title")]
+    [InlineData("bad-last")]
+    [InlineData("conflict-dest")]
+    [InlineData("next-action")]
+    [InlineData("wrong-action-type")]
+    [InlineData("page-link")]
+    [InlineData("open-action")]
+    public async Task NonvolatileKeepsIndependentBookmarkIdentity(string scenario)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", scenario, fileOverride: "<< /F (missing.pdf) /V false >>")));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("[0 /FitB]")]
+    [InlineData("[0 /FitBH null]")]
+    [InlineData("[0 /FitBV 10]")]
+    [InlineData("[0 /FitR 0 0 100 100]")]
+    [InlineData("[0 /XYZ null null 2]")]
+    public async Task NonvolatileFileIdentityDoesNotExpandZoomQualification(string destination)
+    {
+        var result = await Run(await Fixture(Build("missing.pdf", destinationOverride: destination,
+            fileOverride: "<< /Type /Filespec /F (missing.pdf) /UF (missing.pdf) /V false >>")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Equal("missing.pdf", Assert.Single(facts.BookmarkFiles).FileSpecification);
+        Assert.Empty(facts.NonInheritingBookmarkZooms);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5117").Status);
+    }
+
+    [Theory]
+    [InlineData("target.pdf", false, "target.pdf", CheckStatus.NotEvaluated, CheckStatus.Fail)]
+    [InlineData("target%2Epdf", false, "target.pdf", CheckStatus.Fail, CheckStatus.NotEvaluated)]
+    [InlineData("target#part.pdf", false, "target#part.pdf", CheckStatus.NotEvaluated, CheckStatus.Fail)]
+    [InlineData("../0000/missing.pdf", false, null, CheckStatus.NotEvaluated, CheckStatus.NotEvaluated)]
+    [InlineData("../0000/missing.pdf", true, null, CheckStatus.Fail, CheckStatus.NotEvaluated)]
+    public async Task NonvolatileKeepsLiteralInventoryHistoryAndCorruptionSeparate(string target, bool history, string? existing,
+        CheckStatus missing, CheckStatus corrupt)
+    {
+        var result = await Run(await Fixture(Build(target, fileOverride: "<< /F (" + target + ") /V false >>"), history, existing));
+        Assert.Equal(missing, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(corrupt, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5101").Status);
+    }
+
+    [Theory]
+    [InlineData("/outside.pdf", CheckStatus.Fail)]
+    [InlineData("C:/outside.pdf", CheckStatus.NotEvaluated)]
+    public async Task NonvolatileAbsoluteTargetsUseTheirOwnConsumer(string target, CheckStatus nonRelative)
+    {
+        var result = await Run(await Fixture(Build(target, fileOverride: "<< /F (" + target + ") /V false >>")));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(nonRelative, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5115").Status);
+    }
+
+    [Theory]
+    [InlineData("2013-04-29", false, CheckStatus.NotApplicable)]
+    [InlineData("2013-04-30", false, CheckStatus.Fail)]
+    [InlineData(null, false, CheckStatus.NotEvaluated)]
+    [InlineData("2026-11-29", true, CheckStatus.NotEvaluated)]
+    public async Task NonvolatileKeepsDateSourceAndPartialReport(string? date, bool missingSource, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("missing.pdf", fileOverride: "<< /F (missing.pdf) /V false >>"), date: date, missingSource: missingSource);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task NonvolatileKeepsCaptureAllowanceAndCancellation(int remaining)
+    {
+        var fixture = await Fixture(Build("missing.pdf", fileOverride: "<< /F (missing.pdf) /V false >>"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfBrokenBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        Assert.Equal(remaining, run.FindingCount);
+        var unbound = new FdaPdfBrokenBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        unbound.Observe(document with { CapturedSha256 = new string('0', 64) }, 1);
+        Assert.Equal(CheckStatus.NotEvaluated, unbound.Finish(false)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfBrokenBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NonvolatileReaderKeepsWorkAndResolverCancellation(bool cancel)
+    {
+        using var stream = new MemoryStream(Build("missing.pdf", fileOverride: "<< /F (missing.pdf) /V false >>"));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigPackageBookmarkReader(value =>
+        {
+            if (cancel) cancellation.Cancel();
+            return value is IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data).Data : value;
+        }, new() { MaxPdfObjects = cancel ? 500000 : 1 }, cancellation.Token);
+        if (cancel) Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Catalog.CatalogDictionary));
+        else Assert.Empty(reader.Read(document.Structure.Catalog.CatalogDictionary));
+    }
+
+    [Theory]
     [InlineData("[0 /FitR -10 -20 100 200]")]
     [InlineData("[0 /FitB]")]
     [InlineData("[0 /FitBH null]")]
@@ -663,7 +825,7 @@ public sealed class FdaPdfBrokenBookmarkRuleTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private static byte[] Build(string target, string scenario = "bookmark", string? destinationOverride = null)
+    private static byte[] Build(string target, string scenario = "bookmark", string? destinationOverride = null, string? fileOverride = null)
     {
         var file = scenario switch {
             "file-dictionary" => "<< /Type /Filespec /F (" + target + ") >>",
@@ -672,6 +834,7 @@ public sealed class FdaPdfBrokenBookmarkRuleTests
             "embedded" => "<< /F (" + target + ") /EF << /F 6 0 R >> >>",
             "url-filespec" => "<< /FS /URL /F (" + target + ") >>",
             "hex-file" => "<" + Convert.ToHexString(Encoding.ASCII.GetBytes(target)) + ">", _ => "(" + target + ")" };
+        if (fileOverride is not null) file = fileOverride;
         var destination = scenario switch { "no-destination" => "", "named" => "/D (target)", "name" => "/D /target", "bad-destination" => "/D [-1 /Fit]", _ => "/D [0 /Fit]" };
         if (destinationOverride is not null) destination = "/D " + destinationOverride;
         var action = scenario switch { "uri" => "<< /S /URI /URI (" + target + ") >>", "internal" => "<< /S /GoTo /D [3 0 R /Fit] >>", _ => "<< /S /GoToR /F " + file + " " + destination + (scenario == "wrong-action-type" ? " /Type /Bogus" : "") + (scenario == "next-action" ? " /Next << /S /GoToR /F (other.pdf) /D [0 /Fit] >>" : "") + " >>" };

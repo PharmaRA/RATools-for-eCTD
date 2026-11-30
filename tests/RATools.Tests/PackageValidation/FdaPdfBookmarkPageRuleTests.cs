@@ -17,6 +17,25 @@ public sealed class FdaPdfBookmarkPageRuleTests
     private const string RuleId = "FDA47-5102";
 
     [Theory]
+    [InlineData("valid", false, false, CheckStatus.Fail)]
+    [InlineData("valid", true, false, CheckStatus.Fail)]
+    [InlineData("valid", false, true, CheckStatus.Fail)]
+    [InlineData("valid", true, true, CheckStatus.Fail)]
+    [InlineData("missing", false, false, CheckStatus.NotEvaluated)]
+    [InlineData("broken", false, false, CheckStatus.NotEvaluated)]
+    [InlineData("count-mismatch", false, false, CheckStatus.NotEvaluated)]
+    [InlineData("wrong-parent", false, false, CheckStatus.NotEvaluated)]
+    public async Task NonvolatileFilespecStillNeedsSeparatelyQualifiedTargetPages(string scenario, bool targetFirst, bool history, CheckStatus expected)
+    {
+        var fixture = await Fixture("[1 /Fit]", scenario, targetFirst, history, nonvolatile: true);
+        var result = await Run(fixture);
+        var source = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Source).Facts!;
+        Assert.Null(source.Basics.ParseError);
+        Assert.Equal(1L, Assert.Single(source.BookmarkFiles).ZeroBasedPageIndex);
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
     [InlineData("[1 /FitR 0 0 100 100]", false, false)]
     [InlineData("[1 /FitB]", true, false)]
     [InlineData("[1 /FitBH null]", false, true)]
@@ -444,7 +463,8 @@ public sealed class FdaPdfBookmarkPageRuleTests
         Assert.Equal(0, run.FindingCount);
     }
     private sealed record FixtureData(PackageDeliveryInput Input, PackageFileInspection Files, PackageStandardsContext Context, string Source, string Target);
-    private static async Task<FixtureData> Fixture(string destination, string scenario, bool targetFirst = false, bool history = false, string? date = "2026-11-25", PackageReadLimits? limits = null, bool missingSource = false)
+    private static async Task<FixtureData> Fixture(string destination, string scenario, bool targetFirst = false, bool history = false, string? date = "2026-11-25", PackageReadLimits? limits = null, bool missingSource = false,
+        bool nonvolatile = false)
     {
         var snapshot = await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(), new FdaEctd322StandardsProfileProvider()).CaptureAsync("us-fda-ectd-3.2.2");
         if (missingSource)
@@ -458,7 +478,8 @@ public sealed class FdaPdfBookmarkPageRuleTests
         var source = targetFirst ? "0001/z-source.pdf" : "0001/a-source.pdf";
         var target = (history || scenario == "unselected-history" ? "0000/" : "0001/") + "b-target.pdf";
         var file = (history || scenario == "unselected-history" ? "../0000/" : "") + (scenario == "wrong-literal" ? "b%2Dtarget.pdf" : "b-target.pdf");
-        var action = "/A << /S /GoToR /F (" + file + ") /D " + destination + " >>";
+        var specification = nonvolatile ? "<< /F (" + file + ") /V false >>" : "(" + file + ")";
+        var action = "/A << /S /GoToR /F " + specification + " /D " + destination + " >>";
         var sourceBytes = scenario == "page-link" ? PdfPigPackageInspectorTests.Build(action) :
             PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/Outlines 7 0 R", "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>", "<< /Title (target) /Parent 7 0 R " + action + " >>");
         var targetBytes = scenario == "broken" ? "not a PDF"u8.ToArray() : Target(scenario);
