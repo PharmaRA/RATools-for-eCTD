@@ -7,6 +7,66 @@ namespace RATools.Tests.PackageValidation;
 
 public sealed class FdaTextLengthBindingTests
 {
+    [Theory]
+    [InlineData(512, 10, 0)]
+    [InlineData(513, 10, 1)]
+    [InlineData(1025, 10, 1)]
+    [InlineData(1026, 10, 2)]
+    [InlineData(1026, 1, 1)]
+    [InlineData(1026, 0, 0)]
+    public async Task KanaSharesCharacterAndFindingBudgets(long characters, int remaining, int count)
+    {
+        var fixture = await Fixture("both", characters, new string('\u304c', 513));
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, remaining, CancellationToken.None));
+        Assert.Equal(count, check.Findings.Count);
+        Assert.Equal(count > 0 ? CheckStatus.Fail : CheckStatus.NotEvaluated, check.Status);
+    }
+
+    [Theory]
+    [InlineData("keywords", CheckStatus.Fail)]
+    [InlineData("default-keywords", CheckStatus.NotEvaluated)]
+    [InlineData("missing-explicit", CheckStatus.NotEvaluated)]
+    [InlineData("unknown-keywords", CheckStatus.Fail)]
+    [InlineData("wrong-rules", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-xml", CheckStatus.NotEvaluated)]
+    [InlineData("historical-document", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-title", CheckStatus.NotEvaluated)]
+    public async Task KanaKeepsBoundRawEvidenceAndIndependentTitle(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario, value: new string('\u30fa', 513));
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(expected, check.Status); Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+        if (scenario == "unknown-keywords") Assert.Equal("title", Assert.Single(check.Findings).Location.FieldPath);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KanaDuplicateKeywordsDoNotConsumeIndependentTitleBudget(bool reverse)
+    {
+        var fixture = await Fixture("both", characters: 513, value: new string('\u304c', 513), duplicateKeywords: "Short", reverseAttributes: reverse);
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(CheckStatus.Fail, check.Status); Assert.Equal("title", Assert.Single(check.Findings).Location.FieldPath);
+    }
+
+    [Fact]
+    public async Task KanaCompleteRangesHaveEqualCountsAndKeepCancellation()
+    {
+        var letters = new string(Enumerable.Range(0x3041, 86).Concat(Enumerable.Range(0x30a1, 90)).Select(code => (char)code).ToArray());
+        Assert.Equal(176, letters.Length);
+        var value = string.Concat(Enumerable.Repeat(letters, 3));
+        Assert.Equal(528, value.Length);
+        Assert.Equal(value.Length, value.EnumerateRunes().Count());
+        Assert.Equal(value.Length, new System.Globalization.StringInfo(value).LengthInTextElements);
+        var fixture = await Fixture("both", value: value);
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 2, CancellationToken.None));
+        Assert.Equal(CheckStatus.Fail, check.Status); Assert.Equal(2, check.Findings.Count);
+        Assert.All(check.Findings, finding => Assert.StartsWith("528 characters", finding.Actual));
+        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle,
+            fixture.Context, 2, cancellation.Token).ToArray());
+    }
+
     private static readonly Lazy<Task<PackageStandardsContext>> Context = new(async () =>
         PackageStandardsContext.FromSnapshot(await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(),
             new FdaEctd322StandardsProfileProvider()).CaptureAsync("us-fda-ectd-3.2.2"), selectionDate: new(2026, 11, 26)));
