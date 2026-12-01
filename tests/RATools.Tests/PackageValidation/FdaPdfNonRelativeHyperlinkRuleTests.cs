@@ -59,6 +59,43 @@ public sealed class FdaPdfNonRelativeHyperlinkRuleTests
     }
 
     [Theory]
+    [InlineData(@"/submission/in\\/out.pdf", "link", @"/submission/in\/out.pdf", CheckStatus.Fail)]
+    [InlineData(@"/submission/in\\/out.pdf", "filespec", @"/submission/in\/out.pdf", CheckStatus.Fail)]
+    [InlineData(@"/submission/in\\/out.pdf", "same-uf", @"/submission/in\/out.pdf", CheckStatus.Fail)]
+    [InlineData(@"/submission/out\\/", "link", @"/submission/out\/", CheckStatus.Fail)]
+    [InlineData(@"in\\/out.pdf", "link", @"in\/out.pdf", CheckStatus.NotEvaluated)]
+    [InlineData(@"C:/in\\/out.pdf", "link", @"C:/in\/out.pdf", CheckStatus.NotEvaluated)]
+    [InlineData(@"/in\\out.pdf", "link", @"/in\out.pdf", CheckStatus.NotEvaluated)]
+    [InlineData(@"/in\\/out\\", "link", @"/in\/out\", CheckStatus.NotEvaluated)]
+    [InlineData(@"/in\\/out/", "link", @"/in\/out/", CheckStatus.NotEvaluated)]
+    [InlineData(@"/submission/in\\/out.pdf", "conflict-uf", null, CheckStatus.NotEvaluated)]
+    [InlineData(@"/submission/in\\/out.pdf", "wrong-page", null, CheckStatus.NotEvaluated)]
+    public async Task ComponentSlashUsesDecodedFileSpecification(string written, string scenario, string? decoded, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(Build(written, scenario)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.Equal(1, facts.QualifiedPageCount);
+        if (decoded is null) Assert.Empty(facts.HyperlinkFiles);
+        else
+        {
+            var link = Assert.Single(facts.HyperlinkFiles);
+            Assert.Equal(1, link.PageNumber);
+            Assert.Equal(decoded, link.FileSpecification);
+        }
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(expected, check.Status);
+        if (expected == CheckStatus.Fail)
+        {
+            var finding = Assert.Single(check.Findings);
+            Assert.Equal("AbsoluteFileSpecification", finding.Actual);
+            Assert.DoesNotContain("/submission/", System.Text.Json.JsonSerializer.Serialize(finding));
+        }
+        else Assert.Empty(check.Findings);
+    }
+
+    [Theory]
     [InlineData("2013-04-29", CheckStatus.NotApplicable)]
     [InlineData("2013-04-30", CheckStatus.Fail)]
     [InlineData(null, CheckStatus.NotEvaluated)]

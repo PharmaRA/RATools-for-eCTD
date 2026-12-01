@@ -63,8 +63,7 @@ internal static class FdaPdfNonRelativeHyperlinkRule
                 var file = link.FileSpecification;
                 // PDF file specifications are literal: do not URI-decode, trim, or use OS path rules.
                 if (string.IsNullOrWhiteSpace(link.ObjectPath) || paths[link.ObjectPath] != 1 || link.PageNumber < 1 || link.PageNumber > facts.QualifiedPageCount ||
-                    string.IsNullOrEmpty(file) || !file.StartsWith('/') || file.Length == 1 || file.EndsWith('/') || file.Contains('\\') || file.Contains(':') ||
-                    file.Any(character => character is < ' ' or > '~')) continue;
+                    !IsQualifiedAbsolute(file)) continue;
                 _findings.Add(new(RuleId, CheckStatus.Fail, _rule.Severity, RuleId,
                     "A qualified page hyperlink uses a slash-rooted absolute PDF file specification.",
                     new(_input.Packages.Target.Manifest.SequenceNumber, document.LogicalPath, FieldPath: link.ObjectPath,
@@ -84,5 +83,24 @@ internal static class FdaPdfNonRelativeHyperlinkRule
                 "Only qualified current page-Link GoToR actions with slash-rooted absolute file specifications are covered. URI actions, platform/drive variants, other file/action encodings, annotation variants, historical sources and complete referenced-guidance qualification remain incomplete; no Pass is emitted.", _findings.ToArray());
         }
     }
+    private static bool IsQualifiedAbsolute(string? file)
+    {
+        if (string.IsNullOrEmpty(file) || file[0] != '/') return false;
+        bool hasFileName = false;
+        for (int i = 1; i < file.Length; i++)
+        {
+            char c = file[i];
+            if (c is < ' ' or > '~' or ':') return false;
+            if (c == '\\')
+            {
+                // PDF Reference 1.7 §3.10.1: after string decoding, \/ is data in a component.
+                if (++i >= file.Length || file[i] != '/') return false;
+                hasFileName = true;
+            }
+            else hasFileName = c != '/';
+        }
+        return hasFileName;
+    }
+
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);
 }

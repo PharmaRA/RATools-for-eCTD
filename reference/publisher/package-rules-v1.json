@@ -4527,7 +4527,7 @@
       "category": "PDF",
       "ruleVersion": "4.7.1",
       "profileSnapshotIds": ["us-fda-3.2.2-m1-3.3-development-v1"],
-      "applicableScope": "Qualified current page-Link GoToR actions with slash-rooted absolute file specifications.",
+      "applicableScope": "Qualified current page-Link GoToR actions with slash-rooted absolute file specifications, including escaped slashes in filename components.",
       "applicability": "PdfPresent",
       "severity": "Warning",
       "requiredForReadiness": true,
