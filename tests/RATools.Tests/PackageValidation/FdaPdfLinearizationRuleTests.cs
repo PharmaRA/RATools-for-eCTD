@@ -16,6 +16,149 @@ public sealed class FdaPdfLinearizationRuleTests
     private const string RuleId = "FDA47-5040";
 
     [Theory]
+    [InlineData("L")]
+    [InlineData("H")]
+    [InlineData("O")]
+    [InlineData("E")]
+    [InlineData("N")]
+    [InlineData("T")]
+    public async Task RequiredParameterMissingFromVersionOneDictionaryFails(string missing)
+    {
+        var entries = new[] { "L 1", "H [1 1]", "O 4", "E 1", "N 1", "T 1" };
+        var first = "<< /Linearized 1 " + string.Join(" ", entries.Where(item => !item.StartsWith(missing + " ", StringComparison.Ordinal)).Select(item => "/" + item)) + " >>";
+        var result = await Run(await Fixture(PhysicalPdf(first, "")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("Missing required linearization parameter", Assert.Single(check.Findings).Actual);
+        Assert.Equal(PdfLinearizationStatus.MissingRequiredParameter, facts.Linearization);
+    }
+
+    [Theory]
+    [InlineData("<< /Linearized 1 >>", PdfLinearizationStatus.MissingRequiredParameter)]
+    [InlineData("<< /Linearized 1.0 >>", PdfLinearizationStatus.MissingRequiredParameter)]
+    [InlineData("<< /Linear#69zed 1 % format\n /P 0 >>", PdfLinearizationStatus.MissingRequiredParameter)]
+    [InlineData("<< /Linearized 1 /Other << /L 1 /H [1 1] /O 4 /E 1 /N 1 /T 1 >> >>", PdfLinearizationStatus.MissingRequiredParameter)]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T 1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L null /H null /O null /E null /N null /T null >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1.1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 2 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 0 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized -1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized +1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 01 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1.00 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1.00000000000000001 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 0.99999999999999999 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /Linearized 1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 2 /Linearized 1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized false /Linearized 1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /Linear#69zed 1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L 1 /L 2 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /Other 2 0 R >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /Other >>", PdfLinearizationStatus.DeclaredUnverified)]
+    public void RequiredParameterKeysNeedCompleteUniqueOriginalDictionary(string first, PdfLinearizationStatus expected)
+    {
+        using var stream = new MemoryStream(PhysicalPdf(first, "% /L /H /O /E /N /T\n")); stream.Position = 7;
+        Assert.Equal(expected, PdfPigPackageLinearizationReader.Read(stream, new(), CancellationToken.None));
+        Assert.Equal(7, stream.Position);
+    }
+
+    [Theory]
+    [InlineData(1023, PdfLinearizationStatus.MissingRequiredParameter)]
+    [InlineData(1024, PdfLinearizationStatus.Unknown)]
+    [InlineData(1025, PdfLinearizationStatus.Unknown)]
+    public void RequiredParameterAbsenceNeedsCompleteWindow(int delimiterOffset, PdfLinearizationStatus expected)
+    {
+        const string first = "<< /Linearized 1 >>";
+        var end = Encoding.ASCII.GetString(PhysicalPdf(first, "")).IndexOf("endobj", StringComparison.Ordinal) + 6;
+        using var stream = new MemoryStream(PhysicalPdf(first, "%" + new string('x', delimiterOffset - end - 2) + "\n"));
+        Assert.Equal(expected, PdfPigPackageLinearizationReader.Read(stream, new(), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(8, PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData(9, PdfLinearizationStatus.MissingRequiredParameter)]
+    public void RequiredParameterAbsenceHonorsWorkAndCancellation(int work, PdfLinearizationStatus expected)
+    {
+        using var stream = new MemoryStream(PhysicalPdf("<< /Linearized 1 >>", "")); stream.Position = 7;
+        Assert.Equal(expected, PdfPigPackageLinearizationReader.Read(stream, new() { MaxPdfObjects = work }, CancellationToken.None));
+        Assert.Equal(7, stream.Position);
+        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => PdfPigPackageLinearizationReader.Read(stream, new(), cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData("2013-04-29", false, CheckStatus.NotApplicable)]
+    [InlineData("2013-04-30", false, CheckStatus.Fail)]
+    [InlineData(null, false, CheckStatus.NotEvaluated)]
+    [InlineData("2026-11-29", true, CheckStatus.NotEvaluated)]
+    public async Task RequiredParameterFailureKeepsSourceAndDate(string? date, bool missing, CheckStatus expected)
+    {
+        var fixture = await Fixture(PhysicalPdf("<< /Linearized 1 >>", ""), date, missing);
+        Assert.Equal(expected, Assert.Single((await Run(fixture)).Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("hash")]
+    [InlineData("legacy")]
+    [InlineData("parse")]
+    [InlineData("encrypted")]
+    [InlineData("no-pages")]
+    [InlineData("unknown-path")]
+    public async Task RequiredParameterFailureKeepsCaptureAndProcessing(string scenario)
+    {
+        var fixture = await Fixture(Build("plain"));
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.pdf");
+        var basics = new PdfInspectionResult("1.4", scenario == "encrypted", false, true, true, [], false, [],
+            PageCount: scenario == "no-pages" ? 0 : 1, ParseError: scenario == "parse" ? "opaque" : null);
+        var facts = new PackagePdfFacts(basics, [], [], true, true,
+            contentProcessing: scenario == "legacy" ? PdfContentProcessingStatus.Unknown : PdfContentProcessingStatus.Processed,
+            linearization: PdfLinearizationStatus.MissingRequiredParameter);
+        var run = new FdaPdfLinearizationRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(scenario == "unknown-path" ? "0001/other.pdf" : file.LogicalPath, facts,
+            scenario == "hash" ? new string('0', 64) : file.Sha256), 1);
+        Assert.Equal(CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RequiredParameterFailureRetainsIndependentFindingAndAllowance(bool knownFirst)
+    {
+        var fixture = await Fixture(PhysicalPdf("<< /Linearized 1 >>", ""), secondPdf: true);
+        var documents = (await Run(fixture)).Documents.OrderBy(item => item.LogicalPath, StringComparer.Ordinal).ToArray();
+        var known = documents[0]; var old = documents[1];
+        var unknown = old with { Facts = new PackagePdfFacts(old.Facts!.Basics, [], [], true, true,
+            contentProcessing: PdfContentProcessingStatus.Processed, linearization: PdfLinearizationStatus.DeclaredUnverified) };
+        foreach (var remaining in new[] { 0, 1 })
+        {
+            var run = new FdaPdfLinearizationRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            foreach (var document in knownFirst ? new[] { known, unknown } : new[] { unknown, known }) run.Observe(document, remaining - run.FindingCount);
+            var check = run.Finish(true)!;
+            Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+            Assert.Equal(remaining, check.Findings.Count);
+            if (remaining == 1) Assert.Equal(known.LogicalPath, Assert.Single(check.Findings).Location.LogicalPath);
+        }
+    }
+
+    [Fact]
+    public async Task RequiredParameterFailureSurvivesCancellationAndRemainsPartial()
+    {
+        var fixture = await Fixture(PhysicalPdf("<< /Linearized 1 >>", ""));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var run = new FdaPdfLinearizationRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => run.Observe(document, 1));
+        Assert.Equal("Missing required linearization parameter", Assert.Single(retained!.Findings).Actual);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
     [InlineData("null")]
     [InlineData("true")]
     [InlineData("false")]
@@ -51,7 +194,8 @@ public sealed class FdaPdfLinearizationRuleTests
     [InlineData("1 /L null")]
     public async Task NumericVersionsReferencesAndFileLengthsRemainUnqualified(string value)
     {
-        var result = await Run(await Fixture(PhysicalPdf("<< /Linearized " + value + " >>", "")));
+        var rest = " /H [1 1] /O 4 /E 1 /N 1 /T 1" + (value.Contains("/L", StringComparison.Ordinal) ? "" : " /L 1");
+        var result = await Run(await Fixture(PhysicalPdf("<< /Linearized " + value + rest + " >>", "")));
         var facts = Assert.Single(result.Documents).Facts!;
         Assert.Null(facts.Basics.ParseError);
         Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
@@ -67,8 +211,8 @@ public sealed class FdaPdfLinearizationRuleTests
     [InlineData("<< /Linearized false /L 100 /Other /Name >>", PdfLinearizationStatus.NonNumericDeclaration)]
     [InlineData("<< /Other << /Linearized 1 >> /Linearized false >>", PdfLinearizationStatus.NonNumericDeclaration)]
     [InlineData("<< /Linearized % declaration\n false >>", PdfLinearizationStatus.NonNumericDeclaration)]
-    [InlineData("<< /Linearized 1 /Other null >>", PdfLinearizationStatus.DeclaredUnverified)]
-    [InlineData("<< /Linearized 1 /Other (false) >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /Other null >>", PdfLinearizationStatus.MissingRequiredParameter)]
+    [InlineData("<< /Linearized 1 /Other (false) >>", PdfLinearizationStatus.MissingRequiredParameter)]
     [InlineData("<< /Other << /Linearized false >> >>", PdfLinearizationStatus.MissingFirstObjectDeclaration)]
     [InlineData("<< /Note (/Linearized false) >>", PdfLinearizationStatus.MissingFirstObjectDeclaration)]
     public void DeclarationTypeUsesParsedDirectDictionaryValue(string first, PdfLinearizationStatus expected)
@@ -351,7 +495,7 @@ public sealed class FdaPdfLinearizationRuleTests
     }
 
     [Theory]
-    [InlineData("<< /Linearized 1 >>", "% comment\n", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 >>", "% comment\n", PdfLinearizationStatus.MissingRequiredParameter)]
     [InlineData("<< /Note (ordinary) >>", "% /Linearized 1\n", PdfLinearizationStatus.MissingFirstObjectDeclaration)]
     [InlineData("<< /Other << /Linearized 1 >> >>", "", PdfLinearizationStatus.MissingFirstObjectDeclaration)]
     [InlineData("42", "", PdfLinearizationStatus.NonDictionaryFirstObject)]

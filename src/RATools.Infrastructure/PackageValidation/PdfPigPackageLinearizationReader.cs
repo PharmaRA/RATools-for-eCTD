@@ -46,35 +46,55 @@ internal static class PdfPigPackageLinearizationReader
                 if (first is not DictionaryToken dictionary) return PdfLinearizationStatus.NonDictionaryFirstObject;
                 if (!dictionary.TryGet(NameToken.Create("Linearized"), out var declaration))
                     return PdfLinearizationStatus.MissingFirstObjectDeclaration;
-                // Table F.1 requires a direct number. Only classify recognized
-                // non-numeric values here; references and numeric versions still
-                // need separate qualification, as do /L and incremental updates.
-                if (declaration is not (StringToken or HexToken or ArrayToken or BooleanToken or NameToken or NullToken or DictionaryToken))
+                // Table F.1 requires a direct number and six other mandatory keys.
+                // Only the original 1/1.0 format spelling qualifies the new absence
+                // check. Other versions and actual parameter values remain unverified.
+                var numeric = declaration is NumericToken;
+                if (declaration is not (NumericToken or StringToken or HexToken or ArrayToken or BooleanToken or NameToken or NullToken or DictionaryToken))
                     return PdfLinearizationStatus.DeclaredUnverified;
+                var unqualified = numeric ? PdfLinearizationStatus.DeclaredUnverified : PdfLinearizationStatus.Unknown;
                 // DictionaryToken collapses duplicate keys. Re-read direct entries
                 // before trusting the new failure; never choose a conflicting last value.
                 if (firstStart < 0 || firstEnd - firstStart < 4 || firstEnd > used ||
                     !bytes.AsSpan((int)firstStart, 2).SequenceEqual("<<"u8) ||
-                    !bytes.AsSpan((int)firstEnd - 2, 2).SequenceEqual(">>"u8)) return PdfLinearizationStatus.Unknown;
+                    !bytes.AsSpan((int)firstEnd - 2, 2).SequenceEqual(">>"u8)) return unqualified;
                 var entries = new CoreTokenScanner(new MemoryInputBytes(bytes.AsMemory((int)firstStart + 2,
                     (int)(firstEnd - firstStart) - 4)), false, new StackDepthGuard(limits.MaxPdfDepth), useLenientParsing: false);
                 var keys = new HashSet<string>(StringComparer.Ordinal);
                 var expectingKey = true;
+                string? currentKey = null;
+                var knownVersion = false;
                 while (work-- > 0)
                 {
                     token.ThrowIfCancellationRequested();
                     if (!entries.MoveNext())
-                        return expectingKey && keys.Contains("Linearized") ? PdfLinearizationStatus.NonNumericDeclaration : PdfLinearizationStatus.Unknown;
+                    {
+                        if (!expectingKey || !keys.Contains("Linearized")) return unqualified;
+                        if (!numeric) return PdfLinearizationStatus.NonNumericDeclaration;
+                        return knownVersion && (!keys.Contains("L") || !keys.Contains("H") || !keys.Contains("O") ||
+                            !keys.Contains("E") || !keys.Contains("N") || !keys.Contains("T"))
+                            ? PdfLinearizationStatus.MissingRequiredParameter : PdfLinearizationStatus.DeclaredUnverified;
+                    }
                     if (entries.CurrentToken is CommentToken) continue;
                     if (expectingKey)
                     {
-                        if (entries.CurrentToken is not NameToken key || !keys.Add(key.Data)) return PdfLinearizationStatus.Unknown;
+                        if (entries.CurrentToken is not NameToken key || !keys.Add(key.Data)) return unqualified;
+                        currentKey = key.Data;
                     }
                     else if (entries.CurrentToken is not (DictionaryToken or NumericToken or StringToken or HexToken or ArrayToken or BooleanToken or NameToken or NullToken))
-                        return PdfLinearizationStatus.Unknown;
+                        return unqualified;
+                    else if (numeric && currentKey == "Linearized" && entries.CurrentToken is NumericToken)
+                    {
+                        var start = firstStart + 2 + entries.CurrentTokenStart;
+                        if (start < firstStart + 2 || start >= firstEnd - 2) return unqualified;
+                        var stop = start;
+                        while (stop < firstEnd - 2 && bytes[(int)stop] is >= (byte)'0' and <= (byte)'9' or (byte)'+' or (byte)'-' or (byte)'.') stop++;
+                        var spelling = bytes.AsSpan((int)start, (int)(stop - start));
+                        knownVersion = spelling.SequenceEqual("1"u8) || spelling.SequenceEqual("1.0"u8);
+                    }
                     expectingKey = !expectingKey;
                 }
-                return PdfLinearizationStatus.Unknown;
+                return unqualified;
 
                 IToken? Next()
                 {

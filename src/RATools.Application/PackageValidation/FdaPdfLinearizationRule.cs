@@ -50,15 +50,17 @@ internal static class FdaPdfLinearizationRule
                 document.CapturedSha256 != captured.Sha256 || document.Facts is not { } facts ||
                 facts.ContentProcessing != PdfContentProcessingStatus.Processed || facts.Basics.ParseError is not null ||
                 facts.Basics.PageCount is null or < 1 || facts.Basics.IsEncrypted ||
-                facts.Linearization is not (PdfLinearizationStatus.MissingFirstObjectDeclaration or PdfLinearizationStatus.NonDictionaryFirstObject or PdfLinearizationStatus.NonNumericDeclaration) || remaining <= 0) return;
+                facts.Linearization is not (PdfLinearizationStatus.MissingFirstObjectDeclaration or PdfLinearizationStatus.NonDictionaryFirstObject or PdfLinearizationStatus.NonNumericDeclaration or PdfLinearizationStatus.MissingRequiredParameter) || remaining <= 0) return;
             var notDictionary = facts.Linearization == PdfLinearizationStatus.NonDictionaryFirstObject;
             var nonNumeric = facts.Linearization == PdfLinearizationStatus.NonNumericDeclaration;
+            var missingParameter = facts.Linearization == PdfLinearizationStatus.MissingRequiredParameter;
             _findings.Add(new(RuleId, CheckStatus.Fail, _rule.Severity, RuleId,
                 notDictionary ? "The complete physical first PDF object is not the required linearization dictionary." :
                 nonNumeric ? "The complete physical first PDF dictionary has a non-numeric Linearized declaration; a direct number is required." :
+                missingParameter ? "The complete physical first PDF dictionary declares linearization format 1.0 but lacks at least one required L, H, O, E, N or T parameter." :
                 "The complete physical first PDF object lacks the required linearization declaration.",
                 new(_input.Packages.Target.Manifest.SequenceNumber, document.LogicalPath, FieldPath: "pdf-first-object/Linearized", Files: [new(_input.Packages.Target.SourceId, document.LogicalPath)]),
-                "Fast Web Access enabled", notDictionary ? "Non-dictionary first object" : nonNumeric ? "Non-numeric Linearized declaration" : "Missing first-object Linearized declaration",
+                "Fast Web Access enabled", notDictionary ? "Non-dictionary first object" : nonNumeric ? "Non-numeric Linearized declaration" : missingParameter ? "Missing required linearization parameter" : "Missing first-object Linearized declaration",
                 "Ensure documents in future submissions are created with the Fast Web Access option."));
             _progress?.Invoke(new(RuleId, CheckStatus.Fail, "A linearization necessary-condition failure is established; other PDF evidence may remain unknown.", _findings.ToArray()));
             _token.ThrowIfCancellationRequested();
@@ -69,7 +71,7 @@ internal static class FdaPdfLinearizationRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "A complete physical first object within 1024 bytes establishes a necessary-condition failure only when its dictionary lacks Linearized, its Linearized declaration has a recognized non-numeric type, or the first object is a qualified non-dictionary type. A numeric declaration is not validated linearization. Streams, references, hint streams, offsets, file-length mismatches, incremental updates, interrupted reads, historical references and non-PDF-named contents remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "A complete physical first object within 1024 bytes establishes a necessary-condition failure when its dictionary lacks Linearized, its declaration has a recognized non-numeric type, its original 1/1.0 declaration lacks a required L/H/O/E/N/T key, or the first object is a qualified non-dictionary type. Numeric declarations and complete parameter keys do not validate linearization. Other format spellings, streams, references, hint streams, offsets, file-length mismatches, incremental updates, interrupted reads, historical references and non-PDF-named contents remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);
