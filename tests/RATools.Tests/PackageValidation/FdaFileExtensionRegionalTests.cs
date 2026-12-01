@@ -15,6 +15,26 @@ public sealed class FdaFileExtensionRegionalTests
     private const string RuleId = "FDA47-1255";
 
     [Theory]
+    [InlineData("same.csv", false)]
+    [InlineData("same.zip", false)]
+    [InlineData("m5/same.CSV", true)]
+    [InlineData("m5/same.ZIP", true)]
+    public async Task ModuleFiveOnlyDataFormatsAreExcludedFromRegionalLeaves(string name, bool nodeExtension)
+    {
+        var fixture = await Fixture(name, extension: nodeExtension);
+        var regional = Assert.Single(Assert.Single(fixture.Lifecycle.XmlInspections).Backbones, item => item.Kind == BackboneKind.UsRegional);
+        Assert.True(regional.ReadComplete);
+        Assert.Equal(CheckStatus.Pass, regional.DtdStatus);
+        Assert.Single(regional.Leaves);
+        var check = Direct(fixture);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal(name, finding.Actual);
+        Assert.Equal("0001/m1/us/us-regional.xml", finding.Location.LogicalPath);
+        Assert.Contains("m1-regional", finding.Location.NodePath);
+    }
+
+    [Theory]
     [InlineData("txt")]
     [InlineData("xlsx")]
     [InlineData("xpt")]
@@ -78,7 +98,7 @@ public sealed class FdaFileExtensionRegionalTests
     [InlineData("same.pdf")]
     [InlineData("same.docx")]
     [InlineData("same.xml")]
-    [InlineData("same.csv")]
+    [InlineData("same.html")]
     [InlineData("same.unknown")]
     public async Task OtherRegionalRowsAreNotGrantedPermission(string name)
     {

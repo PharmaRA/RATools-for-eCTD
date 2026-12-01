@@ -107,10 +107,10 @@ internal static class FdaRegionalFileExtensionRule
                 try { reference = PackageLogicalPath.ResolveReference(regional.LogicalPath, leaf.Href); }
                 catch (ArgumentException) { continue; }
                 if (reference.ExternalUri is not null || reference.Query is not null || reference.LogicalPath is not { } path || !captured.Contains(path)) continue;
-                if (Path.GetExtension(path).ToLowerInvariant() is not (".txt" or ".xls" or ".xlsx" or ".xpt" or ".svg")) continue;
+                if (Path.GetExtension(path).ToLowerInvariant() is not (".txt" or ".xls" or ".xlsx" or ".xpt" or ".svg" or ".csv" or ".zip")) continue;
                 remaining--;
                 findings.Add(new(FdaFileExtensionRule.RuleId, CheckStatus.Fail, rule.Severity, FdaFileExtensionRule.RuleId,
-                    "The extension is restricted to modules 3 through 5 in FDA format revision 9.3, but this captured leaf is in regional M1.",
+                    "FDA format revision 9.3 lists this extension only outside module 1, but this captured leaf is in regional M1.",
                     leaf.Location with { FieldPath = "@xlink:href", Files = [new(target.SourceId, regional.LogicalPath), new(target.SourceId, path)] },
                     Actual: leaf.Href, RecommendedAction: "Review the referenced file and its placement in the eCTD backbone."));
             }
