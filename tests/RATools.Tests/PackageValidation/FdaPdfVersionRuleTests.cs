@@ -20,6 +20,91 @@ public sealed class FdaPdfVersionRuleTests
     [InlineData("1.3", "1.7")]
     [InlineData("1.7", "1.4")]
     [InlineData("1.4", "1.4")]
+    public async Task IndirectVersionNameSelectsLaterOrdinaryDeclaration(string header, string version)
+    {
+        var result = await Run(await Fixture(Build(header, "/Version 7 0 R", "/" + version)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Pass, check.Status);
+        Assert.Equal(header, facts.VersionDeclaration!.HeaderVersion);
+        Assert.True(facts.VersionDeclaration.HasCatalogVersion);
+        Assert.Equal(version, facts.VersionDeclaration.CatalogVersion);
+    }
+
+    [Theory]
+    [InlineData("7 0 R", "null", null)]
+    [InlineData("7 0 R", "(1.7)", null)]
+    [InlineData("7 0 R", "1.7", null)]
+    [InlineData("7 0 R", "[/1.7]", null)]
+    [InlineData("7 0 R", "<< /Version /1.7 >>", null)]
+    [InlineData("7 0 R", "8 0 R", null)]
+    [InlineData("7 0 R", "7 0 R", null)]
+    [InlineData("99 0 R", "/1.7", null)]
+    [InlineData("7 1 R", "/1.7", null)]
+    [InlineData("7 0 R", "/1.3", "1.3")]
+    [InlineData("7 0 R", "/1.70", "1.70")]
+    [InlineData("7 0 R", "/2.0", "2.0")]
+    public async Task IndirectVersionUnqualifiedTargetsRemainUnknown(string reference, string value, string? rawName)
+    {
+        var result = await Run(await Fixture(Build("1.3", "/Version " + reference, value, "/1.7")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.True(facts.VersionDeclaration!.HasCatalogVersion);
+        Assert.Equal(rawName, facts.VersionDeclaration.CatalogVersion);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("2016-09-20", null, "")]
+    [InlineData(null, null, "")]
+    [InlineData("2026-11-25", "2b390199bebb1b7cde65926d027120ae576ca304f2628950cc51d2c9e4a3ab8c", "")]
+    [InlineData("2026-11-25", "113faa128d34ca5c2b99184da2cf4da2e4359403204289892720c1f73afcae2a", "")]
+    [InlineData("2026-11-25", null, "/Extensions null")]
+    [InlineData("2026-11-25", null, "/Metadata null")]
+    public async Task IndirectVersionKeepsPolicyAndOrdinaryPdfGates(string? date, string? missingHash, string extra)
+    {
+        var result = await Run(await Fixture(Build("1.3", "/Version 7 0 R " + extra, "/1.7"), date, missingHash));
+        Assert.Equal("1.7", Assert.Single(result.Documents).Facts!.VersionDeclaration!.CatalogVersion);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Fact]
+    public async Task IndirectVersionComponentPassRemainsPartialInReport()
+    {
+        var fixture = await Fixture(Build("1.3", "/Version 7 0 R", "/1.7"));
+        var result = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(CheckStatus.Pass, Assert.Single(result.Pdf.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Fact]
+    public void IndirectVersionLookupConsumesSharedObjectBudget()
+    {
+        var inspector = new PdfPigPackageInspector();
+        for (var budget = 1; budget <= 128; budget++)
+        {
+            var limits = new PackageReadLimits { MaxPdfObjects = budget };
+            using var direct = new MemoryStream(Build("1.3", "/Version /1.7", "/1.7"));
+            try
+            {
+                var facts = inspector.Inspect(direct, "0001/report.pdf", limits, CancellationToken.None);
+                Assert.Null(facts.Basics.ParseError); Assert.Equal("1.7", facts.VersionDeclaration!.CatalogVersion);
+            }
+            catch (PdfInspectionLimitException) { continue; }
+            using var indirect = new MemoryStream(Build("1.3", "/Version 7 0 R", "/1.7"));
+            Assert.Throws<PdfInspectionLimitException>(() => inspector.Inspect(indirect, "0001/report.pdf", limits, CancellationToken.None));
+            return;
+        }
+        Assert.Fail("The direct declaration must fit within the bounded fixture budget.");
+    }
+
+    [Theory]
+    [InlineData("1.3", "1.4")]
+    [InlineData("1.3", "1.7")]
+    [InlineData("1.7", "1.4")]
+    [InlineData("1.4", "1.4")]
     [InlineData("1.0", "1.4")]
     [InlineData("1.4", "1.5")]
     [InlineData("1.4", "1.6")]
@@ -305,8 +390,8 @@ public sealed class FdaPdfVersionRuleTests
             => new(new PdfInspectionResult("1.3", false, false, true, true, [], false, [], PageCount: 1), [], [], true, true);
     }
 
-    private static byte[] Build(string version, string catalog = "") => Encoding.ASCII.GetBytes(
-        Encoding.ASCII.GetString(PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", catalog)).Replace("%PDF-1.4", "%PDF-" + version, StringComparison.Ordinal));
+    private static byte[] Build(string version, string catalog = "", params string[] objects) => Encoding.ASCII.GetBytes(
+        Encoding.ASCII.GetString(PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", catalog, objects)).Replace("%PDF-1.4", "%PDF-" + version, StringComparison.Ordinal));
     private static Task<PackagePdfInspection> Run(FixtureData fixture) => new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
     private sealed record FixtureData(PackageDeliveryInput Input, PackageFileInspection Files, PackageStandardsContext Context);
     private static async Task<FixtureData> Fixture(byte[]? pdf, string? date = "2026-11-25", string? missingHash = null, PackageReadLimits? limits = null, bool secondPdf = false)

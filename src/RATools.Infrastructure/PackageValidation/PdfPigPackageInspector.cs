@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v75";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v76";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -35,7 +35,7 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
             var facts = new PackagePdfFacts(basics, navigation.Links, navigation.Destinations, navigation.NavigationComplete,
                 navigation.DestinationsComplete, navigation.Reasons, form,
                 basics.ParseError is null && basics.PageCount is > 0 ? PdfContentProcessingStatus.Processed : PdfContentProcessingStatus.Unknown,
-                navigation.ReadFonts(), ReadVersionDeclaration(guarded, document, cancellationToken),
+                navigation.ReadFonts(), ReadVersionDeclaration(guarded, document, navigation, cancellationToken),
                 PdfPigPackageLinearizationReader.Read(guarded, limits, cancellationToken), navigation.ReadOpeningView(), navigation.MarkupAnnotations,
                 navigation.ReadImageOnly(), navigation.ReadBookmarkFiles(), navigation.ReadQualifiedPageCount(), navigation.MultipleBookmarkActions, navigation.ExternalBookmarks, navigation.InactiveBookmarks, navigation.NonInheritingBookmarkZooms, navigation.ReadHyperlinkFiles(), navigation.MultipleHyperlinkActions, navigation.ExternalHyperlinks, navigation.InactiveHyperlinks, navigation.NonInheritingHyperlinkZooms);
             guarded.ThrowIfInputChanged();
@@ -58,7 +58,7 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
         }
     }
 
-    private static PdfVersionDeclaration? ReadVersionDeclaration(Stream stream, PdfDocument document, CancellationToken token)
+    private static PdfVersionDeclaration? ReadVersionDeclaration(Stream stream, PdfDocument document, Navigation navigation, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         try
@@ -76,7 +76,7 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 token.ThrowIfCancellationRequested();
                 return new(System.Text.Encoding.ASCII.GetString(header[5..8]), catalog.ContainsKey(NameToken.Create("Version")),
                     catalog.ContainsKey(NameToken.Create("Extensions")), catalog.ContainsKey(NameToken.Create("Metadata")),
-                    catalog.TryGet(NameToken.Create("Version"), out var declared) && declared is NameToken name ? name.Data : null);
+                    catalog.TryGet(NameToken.Create("Version"), out var declared) ? navigation.ReadVersionName(declared) : null);
             }
             finally { stream.Position = saved; }
         }
@@ -112,6 +112,24 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
         private bool _uriBase;
 
         public PackagePdfFormFacts ReadForm() => new PdfPigPackageFormReader(Resolve, Count, limits).Read(document.Structure.Catalog.CatalogDictionary);
+        public string? ReadVersionName(IToken value)
+        {
+            if (value is NameToken name) return name.Data;
+            if (value is not IndirectReferenceToken reference) return null;
+            Count(0);
+            try
+            {
+                // Qualify a single name object, not the chain-walking Resolve path.
+                var resolved = document.Structure.GetObject(reference.Data)?.Data;
+                cancellationToken.ThrowIfCancellationRequested();
+                return (resolved as NameToken)?.Data;
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return null;
+            }
+        }
         public PdfImageOnlyStatus ReadImageOnly() => new PdfPigPackageImageOnlyReader(document, Resolve, limits, cancellationToken).Read();
         public IReadOnlyList<PdfBookmarkFileTarget> ReadBookmarkFiles()
         {
