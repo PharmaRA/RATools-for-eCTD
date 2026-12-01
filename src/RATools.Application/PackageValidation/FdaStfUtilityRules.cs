@@ -58,7 +58,7 @@ internal static class FdaStfUtilityRules
             if (work-- <= 0) { incomplete = true; break; }
             if (!document.LogicalPath.StartsWith(prefix, StringComparison.Ordinal) || duplicates.Contains(document.LogicalPath) ||
                 !files.TryGetValue(document.LogicalPath, out var captured) || captured.Sha256 != document.CapturedSha256 ||
-                !HasStudyRoot(document, ref work, token, recovered ? target.Manifest.SequenceNumber : null) ||
+                !HasStudyRoot(document, target.Manifest.SequenceNumber, recovered, ref work, token) ||
                 recovered && !QualifiedRecovery(document)) { incomplete = true; continue; }
             // A declaration-only discovery candidate is not an established STF. Conversely,
             // a later DTD/content error cannot erase an already observed actual study root.
@@ -144,7 +144,7 @@ internal static class FdaStfUtilityRules
         RuleCheckResult Unknown(string reason) => new(id, CheckStatus.NotEvaluated, reason);
     }
 
-    private static bool HasStudyRoot(ParsedStudyTaggingFile document, ref int work, CancellationToken token, string? recoveredSequence = null)
+    private static bool HasStudyRoot(ParsedStudyTaggingFile document, string sequence, bool recovered, ref int work, CancellationToken token)
     {
         ParsedXmlElement? root = null;
         var paths = new HashSet<string>(StringComparer.Ordinal);
@@ -157,7 +157,7 @@ internal static class FdaStfUtilityRules
             root = element;
         }
         return root is { LocalName: "study", NamespaceUri: "http://www.ich.org/ectd" } &&
-            (recoveredSequence is null || root.Name == "ectd:study" && root.Location.SequenceNumber == recoveredSequence) &&
+            root.Location.SequenceNumber == sequence && (!recovered || root.Name == "ectd:study") &&
             root.Location.LogicalPath == document.LogicalPath && root.Location.NodePath == root.NodePath;
     }
 

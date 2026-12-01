@@ -50,6 +50,21 @@ public sealed class FdaStfUtilityIdentityTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task OrdinaryRootSequenceMustMatchCapture(bool checksum)
+    {
+        var fixture = await Fixture("root-sequence", checksum);
+        var rule = fixture.Context.Catalog.Rules[checksum ? "FDA47-1130" : "FDA47-1119"];
+        var root = Assert.Single(Assert.Single(Assert.Single(fixture.Lifecycle.XmlInspections).StudyTaggingFiles.Documents).Elements);
+        Assert.Equal("0000", root.Location.SequenceNumber);
+        Assert.Equal("0001/m4/study/stf-a.xml", root.Location.LogicalPath);
+        var check = FdaStfUtilityRules.Inspect(rule, fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task NoAllowanceCannotPublishAndCancellationPropagates(bool checksum)
     {
         var fixture = await Fixture("valid", checksum);
@@ -191,7 +206,7 @@ public sealed class FdaStfUtilityIdentityTests
         var documentPath = scenario == "historical" ? "0000/m4/study/stf-a.xml" : path;
         ParsedXmlElement Root(string node = "/ectd:study[1]") => new(node, null, "ectd:study",
             scenario == "wrong-root" ? "other" : "study", scenario == "wrong-namespace" ? "urn:other" : "http://www.ich.org/ectd",
-            [], [], "", new("0001", scenario == "root-location" ? "0001/other.xml" : documentPath,
+            [], [], "", new(scenario == "root-sequence" ? "0000" : "0001", scenario == "root-location" ? "0001/other.xml" : documentPath,
                 NodePath: scenario == "root-node-location" ? "/other" : node));
         var root = Root();
         var elements = scenario == "no-root" ? Array.Empty<ParsedXmlElement>() : scenario == "multiple-roots" ? [root, Root("/other[1]")] :
