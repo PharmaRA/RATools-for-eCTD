@@ -16,6 +16,192 @@ public sealed class FdaPdfImageOnlyRuleTests
     private const string RuleId = "FDA47-5057";
 
     [Theory]
+    [InlineData(1, "/DeviceRGB", 4)]
+    [InlineData(2, "/DeviceRGB", 6)]
+    [InlineData(4, "/DeviceRGB", 10)]
+    [InlineData(1, "/DeviceCMYK", 4)]
+    [InlineData(2, "/DeviceCMYK", 6)]
+    [InlineData(4, "/DeviceCMYK", 12)]
+    public async Task PackedColorCompleteRowsEstablishImageOnly(int bits, string colorSpace, int length)
+    {
+        var result = await Run(await Fixture(Build("image", imageData: new string('x', length),
+            colorSpace: colorSpace, width: 3, height: 2, bits: bits)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.False(facts.Basics.HasSearchableText);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal(PdfImageOnlyStatus.QualifiedImageOnly, facts.ImageOnly);
+        Assert.Single(check.Findings);
+    }
+
+    [Theory]
+    [InlineData(1, "/DeviceRGB", 3, 2, 4, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(2, "/DeviceRGB", 3, 2, 6, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(4, "/DeviceRGB", 3, 2, 10, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(1, "/DeviceCMYK", 3, 2, 4, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(2, "/DeviceCMYK", 3, 2, 6, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(4, "/DeviceCMYK", 3, 2, 12, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(1, "/DeviceRGB", 8, 2, 6, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(1, "/DeviceCMYK", 2, 2, 2, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(1, "/DeviceRGB", 3, 2, 3, PdfImageOnlyStatus.Unknown)]
+    [InlineData(2, "/DeviceRGB", 3, 2, 5, PdfImageOnlyStatus.Unknown)]
+    [InlineData(4, "/DeviceRGB", 3, 2, 9, PdfImageOnlyStatus.Unknown)]
+    [InlineData(1, "/DeviceCMYK", 3, 2, 3, PdfImageOnlyStatus.Unknown)]
+    [InlineData(2, "/DeviceCMYK", 3, 2, 5, PdfImageOnlyStatus.Unknown)]
+    [InlineData(4, "/DeviceCMYK", 3, 2, 11, PdfImageOnlyStatus.Unknown)]
+    [InlineData(1, "/DeviceRGB", 1, 2, 6, PdfImageOnlyStatus.Unknown)]
+    [InlineData(1, "/DeviceCMYK", 1, 2, 8, PdfImageOnlyStatus.Unknown)]
+    [InlineData(1, "/DeviceRGB", 3, 2, 5, PdfImageOnlyStatus.Unknown)]
+    [InlineData(4, "/DeviceCMYK", 3, 2, 13, PdfImageOnlyStatus.Unknown)]
+    [InlineData(16, "/DeviceRGB", 1, 1, 6, PdfImageOnlyStatus.Unknown)]
+    [InlineData(16, "/DeviceCMYK", 1, 1, 8, PdfImageOnlyStatus.Unknown)]
+    public void PackedColorRequiresExactInterleavedRowLength(int bits, string colorSpace, int width, int height, int length, PdfImageOnlyStatus expected)
+    {
+        using var stream = new MemoryStream(Build("image", imageData: new string('x', length), colorSpace: colorSpace, width: width, height: height, bits: bits));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.Equal(expected, facts.ImageOnly);
+    }
+
+    [Theory]
+    [InlineData("image")]
+    [InlineData("two-images")]
+    [InlineData("two-pages")]
+    [InlineData("array")]
+    public async Task PackedColorCompletePagesAndArraysRemainQualified(string scenario)
+    {
+        foreach (var color in new[] { "/DeviceRGB", "/DeviceCMYK" })
+        {
+            var result = await Run(await Fixture(Build(scenario, bits: 1, colorSpace: color,
+                contentParts: scenario == "array" ? ["q\n", "/Im1 Do\n", "Q\n"] : null)));
+            Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+            Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        }
+    }
+
+    [Theory]
+    [InlineData("ocr")]
+    [InlineData("empty-text")]
+    [InlineData("blank")]
+    [InlineData("vector")]
+    [InlineData("filtered")]
+    [InlineData("nested")]
+    [InlineData("annotation")]
+    [InlineData("form")]
+    [InlineData("structure")]
+    [InlineData("unknown-op")]
+    [InlineData("image-and-blank")]
+    [InlineData("image-and-text")]
+    public void PackedColorKeepsCompleteContentQualification(string scenario)
+    {
+        foreach (var color in new[] { "/DeviceRGB", "/DeviceCMYK" })
+        {
+            using var stream = new MemoryStream(Build(scenario, bits: 1, colorSpace: color));
+            var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+            Assert.Null(facts.Basics.ParseError); Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+        }
+    }
+
+    [Theory]
+    [InlineData("/ColorSpace << >>", "")]
+    [InlineData("/ColorSpace << /DefaultRGB /DeviceRGB >>", "")]
+    [InlineData("/ColorSpace << /DefaultCMYK /DeviceCMYK >>", "")]
+    [InlineData("/ColorSpace null", "")]
+    [InlineData("", "/Decode [0 1 0 1 0 1]")]
+    [InlineData("", "/ImageMask false")]
+    [InlineData("", "/Mask [0 0]")]
+    [InlineData("", "/Metadata null")]
+    public void PackedColorRemappingAndModifiersRemainUnknown(string resources, string image)
+    {
+        foreach (var color in new[] { "/DeviceRGB", "/DeviceCMYK" })
+        {
+            using var stream = new MemoryStream(Build("image", bits: 1, colorSpace: color, resourceEntries: resources, imageEntries: image));
+            var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+            Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+        }
+    }
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("boundary")]
+    [InlineData("filtered")]
+    public void PackedColorContentArraysKeepEveryMemberAndBoundary(string variant)
+    {
+        string[] parts = variant == "text" ? ["q /Im1 Do Q\n", "BT /F1 12 Tf (OCR) Tj ET\n"] :
+            variant == "boundary" ? ["q /Im1 Do Q ", "q /Im1 Do Q\n"] : ["q /Im1 Do Q\n", "q /Im1 Do Q\n"];
+        foreach (var color in new[] { "/DeviceRGB", "/DeviceCMYK" })
+        {
+            using var stream = new MemoryStream(Build("image", bits: 1, colorSpace: color, contentParts: parts, filteredPart: variant == "filtered" ? 1 : -1));
+            var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+            Assert.Null(facts.Basics.ParseError); Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+        }
+    }
+
+    [Theory]
+    [InlineData("2016-09-20", null, CheckStatus.NotEvaluated)]
+    [InlineData("2016-09-21", null, CheckStatus.Fail)]
+    [InlineData(null, null, CheckStatus.NotEvaluated)]
+    [InlineData("2026-11-25", "2b390199bebb1b7cde65926d027120ae576ca304f2628950cc51d2c9e4a3ab8c", CheckStatus.NotEvaluated)]
+    [InlineData("2026-11-25", "113faa128d34ca5c2b99184da2cf4da2e4359403204289892720c1f73afcae2a", CheckStatus.NotEvaluated)]
+    public async Task PackedColorKeepsSourcesDateAndPartialReport(string? date, string? missingHash, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("image", bits: 2, colorSpace: "/DeviceCMYK"), date, missingHash);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task PackedColorKeepsCaptureAllowanceAndCancelledProgress(int remaining)
+    {
+        var fixture = await Fixture(Build("image", bits: 2, colorSpace: "/DeviceRGB"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfImageOnlyRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        Assert.Equal(remaining, run.FindingCount);
+        var unbound = new FdaPdfImageOnlyRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        unbound.Observe(document with { CapturedSha256 = new string('0', 64) }, 1);
+        Assert.Equal(CheckStatus.NotEvaluated, unbound.Finish(false)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfImageOnlyRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PackedColorKeepsReaderWorkAndCancellation(bool cancel)
+    {
+        using var stream = new MemoryStream(Build("image", bits: 2, colorSpace: "/DeviceCMYK"));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigPackageImageOnlyReader(document, value =>
+        {
+            if (cancel) cancellation.Cancel();
+            return value is UglyToad.PdfPig.Tokens.IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data).Data : value;
+        }, new() { MaxPdfObjects = cancel ? 500000 : 1 }, cancellation.Token);
+        if (cancel) Assert.ThrowsAny<OperationCanceledException>(() => reader.Read());
+        else Assert.Equal(PdfImageOnlyStatus.Unknown, reader.Read());
+    }
+
+    [Theory]
+    [InlineData(1048576, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(1048577, PdfImageOnlyStatus.Unknown)]
+    public void PackedColorContentByteAllowanceRemainsExact(int length, PdfImageOnlyStatus expected)
+    {
+        const string operations = "q /Im1 Do Q";
+        using var stream = new MemoryStream(Build("image", operations + new string(' ', length - operations.Length), bits: 2, colorSpace: "/DeviceRGB"));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(expected, facts.ImageOnly);
+    }
+
+    [Theory]
     [InlineData(1, 9, 2, 4, false)]
     [InlineData(2, 5, 2, 4, false)]
     [InlineData(4, 3, 2, 4, false)]
@@ -69,13 +255,13 @@ public sealed class FdaPdfImageOnlyRuleTests
     [InlineData(1, "/DeviceCMYK")]
     [InlineData(2, "/DeviceCMYK")]
     [InlineData(4, "/DeviceCMYK")]
-    public void PackedGrayDoesNotQualifyPackedColor(int bits, string colorSpace)
+    public void PackedGrayAndColorUseTheirOwnComponentCounts(int bits, string colorSpace)
     {
         var components = colorSpace == "/DeviceRGB" ? 3 : 4;
         using var stream = new MemoryStream(Build("image", imageData: new string('x', (bits * components + 7) / 8), colorSpace: colorSpace, bits: bits));
         var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
         Assert.Null(facts.Basics.ParseError);
-        Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+        Assert.Equal(PdfImageOnlyStatus.QualifiedImageOnly, facts.ImageOnly);
     }
 
     [Theory]
@@ -237,9 +423,9 @@ public sealed class FdaPdfImageOnlyRuleTests
     [InlineData(1, 1, 5, 8, PdfImageOnlyStatus.Unknown)]
     [InlineData(2, 2, 15, 8, PdfImageOnlyStatus.Unknown)]
     [InlineData(2, 2, 17, 8, PdfImageOnlyStatus.Unknown)]
-    [InlineData(1, 1, 2, 4, PdfImageOnlyStatus.Unknown)]
+    [InlineData(1, 1, 2, 4, PdfImageOnlyStatus.QualifiedImageOnly)]
     [InlineData(1, 1, 8, 16, PdfImageOnlyStatus.Unknown)]
-    public void CmykSamplesRequireExactEightBitFourComponentLayout(int width, int height, int length, int bits, PdfImageOnlyStatus expected)
+    public void CmykSamplesRequireExactFourComponentLayout(int width, int height, int length, int bits, PdfImageOnlyStatus expected)
     {
         using var stream = new MemoryStream(Build("image", imageData: new string('x', length), colorSpace: "/DeviceCMYK",
             width: width, height: height, bits: bits));

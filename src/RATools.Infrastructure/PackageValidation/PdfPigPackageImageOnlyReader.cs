@@ -126,10 +126,11 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
         var colorSpace = (Resolve(Get(dictionary, "ColorSpace")) as NameToken)?.Data;
         if (bits.Long != 8)
         {
-            // PDF Reference 1.7 pp. 336/340: each packed row starts on a byte
-            // boundary. Padding belongs to each row, not just the entire image.
-            return colorSpace == "DeviceGray" && !HasAny(resources, "ColorSpace") &&
-                ((width.Long * bits.Long + 7) / 8) * height.Long == stream.Data.Length;
+            // PDF Reference 1.7 pp. 336-337/340: components are interleaved per
+            // sample; each packed row, not each component or image, is byte-aligned.
+            var packedComponents = colorSpace switch { "DeviceGray" => 1, "DeviceRGB" => 3, "DeviceCMYK" => 4, _ => 0 };
+            return packedComponents > 0 && !HasAny(resources, "ColorSpace") &&
+                ((width.Long * packedComponents * bits.Long + 7) / 8) * height.Long == stream.Data.Length;
         }
         // PDF Reference 1.7 pp. 243, 336-337: eight-bit CMYK samples have
         // four interleaved bytes. Resource color-space remapping remains unqualified.
