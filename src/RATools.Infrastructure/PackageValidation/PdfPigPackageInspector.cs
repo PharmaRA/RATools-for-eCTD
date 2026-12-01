@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v80";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v81";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -176,6 +176,13 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
             {
                 // Structure metadata has separate one-hop qualification, not
                 // file-string evidence or proof of structure-tree validity.
+                Count(0);
+                var value = document.Structure.GetObject(reference.Data)?.Data;
+                cancellationToken.ThrowIfCancellationRequested();
+                return value;
+            }, resolveFileType: reference =>
+            {
+                // Independent page-Link Filespec Type qualification, one lookup only.
                 Count(0);
                 var value = document.Structure.GetObject(reference.Data)?.Data;
                 cancellationToken.ThrowIfCancellationRequested();

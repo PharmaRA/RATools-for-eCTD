@@ -96,9 +96,12 @@ public sealed class FdaPdfMultipleBookmarkActionsRuleTests
         const string file = "<< /Type 11 0 R /F (target.pdf) >>";
         var result = await Run(await Fixture(Build(scenario, firstFile: file, followingFile: file, referencedFileObject: "/Filespec")));
         var facts = Assert.Single(result.Documents).Facts!;
-        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.MultipleBookmarkActions); Assert.Empty(facts.MultipleHyperlinkActions);
+        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.MultipleBookmarkActions);
+        if (scenario == "page-link") Assert.Equal(2, Assert.Single(facts.MultipleHyperlinkActions).Count);
+        else Assert.Empty(facts.MultipleHyperlinkActions);
         Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5203").Status);
+        Assert.Equal(scenario == "page-link" ? CheckStatus.Fail : CheckStatus.NotEvaluated,
+            Assert.Single(result.Checks, item => item.RuleId == "FDA47-5203").Status);
     }
 
     [Theory]

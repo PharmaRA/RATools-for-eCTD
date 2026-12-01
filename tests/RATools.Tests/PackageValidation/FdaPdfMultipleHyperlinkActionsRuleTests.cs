@@ -22,6 +22,193 @@ public sealed class FdaPdfMultipleHyperlinkActionsRuleTests
     [InlineData("dictionary", false, true)]
     [InlineData("array", true, true)]
     [InlineData("indirect", true, true)]
+    public async Task IndirectPageTypeRetainsEveryQualifiedAction(string scenario, bool firstIndirect, bool nextIndirect)
+    {
+        const string file = "<< /Type 9 0 R /F (target.pdf) >>";
+        var result = await Run(await Fixture(Build(scenario, firstFile: firstIndirect ? file : null,
+            followingFile: nextIndirect ? file : null, referencedFileObject: "/Filespec")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal("2", finding.Actual); Assert.Equal("page[1]/annotation[1]/A", finding.Location.FieldPath);
+    }
+
+    [Theory]
+    [InlineData("<< /Type 9 0 R /F (target.pdf) >>", "/Filespec", "null")]
+    [InlineData("<< /Type 9 0 R /F <7461726765742e706466> /UF (target.pdf) /V false >>", "/Filespec", "null")]
+    [InlineData("<< /Type 10 0 R /F 9 0 R >>", "(target.pdf)", "/Filespec")]
+    [InlineData("<< /Type 10 0 R /F 9 0 R /UF (target.pdf) >>", "<7461726765742e706466>", "/Filespec")]
+    public async Task IndirectPageTypeComposesWithIndependentFileString(string file, string value, string tail)
+    {
+        var result = await Run(await Fixture(Build("three", "[0 /XYZ null null 0]", "[0 /FitB]", file, file, value, tail)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Equal("3", Assert.Single(Assert.Single(result.Checks, item => item.RuleId == RuleId).Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("false")]
+    [InlineData("42")]
+    [InlineData("(Filespec)")]
+    [InlineData("<46696c6573706563>")]
+    [InlineData("/Other")]
+    [InlineData("[/Filespec]")]
+    [InlineData("<< /Type /Filespec >>")]
+    [InlineData("9 0 R")]
+    [InlineData("10 0 R")]
+    public async Task IndirectPageTypeRejectsWrongNamesTypesAndChains(string value)
+    {
+        var result = await Run(await Fixture(Build("dictionary", followingFile: "<< /Type 9 0 R /F (target.pdf) >>",
+            referencedFileObject: value, referencedFileTail: "/Filespec")));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Empty(Assert.Single(result.Documents).Facts!.MultipleHyperlinkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("<< /Type 99 0 R /F (target.pdf) >>")]
+    [InlineData("<< /Type 9 1 R /F (target.pdf) >>")]
+    [InlineData("<< /Type 9 0 R /F (target.pdf) /UF (other.pdf) >>")]
+    [InlineData("<< /Type 9 0 R /F (target.pdf) /V 10 0 R >>")]
+    [InlineData("<< /Type 9 0 R /F (target.pdf) /V true >>")]
+    [InlineData("<< /Type 9 0 R /F (target.pdf) /FS /URL >>")]
+    [InlineData("<< /Type 9 0 R /F (target.pdf) /EF << >> >>")]
+    [InlineData("<< /Type 9 0 R /F (target.pdf) /Unknown true >>")]
+    public async Task IndirectPageTypeKeepsOtherFieldAndReferenceGates(string file)
+    {
+        var result = await Run(await Fixture(Build("dictionary", followingFile: file, referencedFileObject: "/Filespec", referencedFileTail: "false")));
+        Assert.Empty(Assert.Single(result.Documents).Facts!.MultipleHyperlinkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("single")]
+    [InlineData("empty-array")]
+    [InlineData("null")]
+    [InlineData("invalid")]
+    [InlineData("unknown-action")]
+    [InlineData("wrong-type")]
+    [InlineData("bad-file")]
+    [InlineData("cycle")]
+    [InlineData("conflict")]
+    [InlineData("hidden")]
+    [InlineData("bookmark")]
+    [InlineData("open-action")]
+    [InlineData("wrong-owner")]
+    [InlineData("zero-rect")]
+    [InlineData("text-annotation")]
+    public async Task IndirectPageTypeKeepsCompleteChainAndCallerIdentity(string scenario)
+    {
+        const string file = "<< /Type 9 0 R /F (target.pdf) >>";
+        var result = await Run(await Fixture(Build(scenario, firstFile: file, followingFile: file, referencedFileObject: "/Filespec")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.MultipleHyperlinkActions);
+        if (scenario == "bookmark") Assert.Equal(2, Assert.Single(facts.MultipleBookmarkActions).Count);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("complete", 2)]
+    [InlineData("disabled", null)]
+    [InlineData("duplicate", null)]
+    [InlineData("unknown-pages", null)]
+    [InlineData("budget", null)]
+    [InlineData("wrong-owner", null)]
+    [InlineData("io", null)]
+    public void IndirectPageTypeNeedsIndependentCallbackAndPageInventory(string scenario, int? expected)
+    {
+        var (reader, pages, numbers, otherCalls) = IndirectPageTypeReader(scenario, CancellationToken.None);
+        _ = reader.Read(pages, numbers, scenario == "unknown-pages" ? null : 1);
+        if (expected is null) Assert.Empty(reader.MultipleActions);
+        else Assert.Equal(expected, Assert.Single(reader.MultipleActions).Count);
+        Assert.Equal(0, otherCalls());
+    }
+
+    [Theory]
+    [InlineData("cancel-name")]
+    [InlineData("cancel-null")]
+    [InlineData("cancel-wrong")]
+    [InlineData("cancel-io")]
+    [InlineData("changed")]
+    public void IndirectPageTypePreservesCallbackInterruption(string scenario)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var (reader, pages, numbers, otherCalls) = IndirectPageTypeReader(scenario, cancellation.Token, cancellation);
+        if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read(pages, numbers, 1));
+        else Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(pages, numbers, 1));
+        Assert.Empty(reader.MultipleActions); Assert.Equal(0, otherCalls());
+    }
+
+    private static (PdfPigPackageHyperlinkReader Reader, DictionaryToken[] Pages, Dictionary<IndirectReference, int> Numbers, Func<int> OtherCalls)
+        IndirectPageTypeReader(string scenario, CancellationToken token, CancellationTokenSource? cancellation = null)
+    {
+        static DictionaryToken Dictionary(params (string Key, IToken Value)[] pairs) => new(pairs.ToDictionary(pair => NameToken.Create(pair.Key), pair => pair.Value));
+        var pageReference = new IndirectReference(3, 0); var annotationReference = new IndirectReferenceToken(new(6, 0));
+        var typeReference = new IndirectReferenceToken(new(9, 0));
+        var file = Dictionary(("Type", typeReference), ("F", new StringToken("target.pdf")));
+        var destination = new ArrayToken([new NumericToken(0), NameToken.Create("Fit")]);
+        var simple = Dictionary(("S", NameToken.Create("GoToR")), ("F", file), ("D", destination));
+        var multiple = Dictionary(("S", NameToken.Create("GoToR")), ("F", file), ("D", destination), ("Next", simple));
+        var annotation = Dictionary(("Subtype", NameToken.Create("Link")), ("A", multiple),
+            ("Rect", new ArrayToken([new NumericToken(0), new NumericToken(0), new NumericToken(100), new NumericToken(100)])),
+            ("P", new IndirectReferenceToken(scenario == "wrong-owner" ? new(2, 0) : pageReference)));
+        var page = Dictionary(("Annots", new ArrayToken(scenario == "duplicate" ? [annotationReference, annotationReference] : [annotationReference])));
+        IToken? Resolve(IToken? value) => value is not IndirectReferenceToken reference ? value : reference.Data == annotationReference.Data ? annotation : NameToken.Create("Filespec");
+        var otherCalls = 0;
+        IToken? Other(IndirectReferenceToken _) { otherCalls++; return NameToken.Create("Filespec"); }
+        IToken? Once(IndirectReferenceToken reference)
+        {
+            Assert.Equal(typeReference.Data, reference.Data);
+            if (scenario.StartsWith("cancel-", StringComparison.Ordinal)) cancellation!.Cancel();
+            return scenario switch { "io" or "cancel-io" => throw new IOException("Synthetic read failure"),
+                "changed" => throw new PackageInputChangedException("Synthetic input change"), "cancel-null" => null,
+                "cancel-wrong" => new StringToken("Filespec"), _ => NameToken.Create("Filespec") };
+        }
+        return (new PdfPigPackageHyperlinkReader(Resolve, new() { MaxPdfObjects = scenario == "budget" ? 1 : 500 }, token,
+            resolveFileString: Other, resolveStructureIndex: Other, resolveFileType: scenario == "disabled" ? null : Once),
+            [page], new() { [pageReference] = 1 }, () => otherCalls);
+    }
+
+    [Theory]
+    [InlineData("2013-04-29", false, CheckStatus.NotApplicable)]
+    [InlineData("2013-04-30", false, CheckStatus.Fail)]
+    [InlineData(null, false, CheckStatus.NotEvaluated)]
+    [InlineData("2026-12-01", true, CheckStatus.NotEvaluated)]
+    public async Task IndirectPageTypeKeepsSourceDateAndPartialReport(string? date, bool missingSource, CheckStatus expected)
+    {
+        var fixture = await Fixture(Build("dictionary", firstFile: "<< /Type 9 0 R /F (target.pdf) >>", referencedFileObject: "/Filespec"), date, missingSource: missingSource);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task IndirectPageTypeKeepsCaptureAllowanceAndCancelledProgress(int remaining)
+    {
+        var fixture = await Fixture(Build("dictionary", firstFile: "<< /Type 9 0 R /F (target.pdf) >>", referencedFileObject: "/Filespec"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status); Assert.Equal(remaining, run.FindingCount);
+        var unbound = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        unbound.Observe(document with { CapturedSha256 = new string('0', 64) }, 1); Assert.Equal(CheckStatus.NotEvaluated, unbound.Finish(false)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1)); Assert.Equal(CheckStatus.Fail, retained!.Status);
+    }
+
+    [Theory]
+    [InlineData("dictionary", true, false)]
+    [InlineData("dictionary", false, true)]
+    [InlineData("array", true, true)]
+    [InlineData("indirect", true, true)]
     public async Task IndirectPageFileRetainsEveryAction(string scenario, bool firstIndirect, bool nextIndirect)
     {
         const string file = "<< /Type /Filespec /F 9 0 R >>";
@@ -82,8 +269,11 @@ public sealed class FdaPdfMultipleHyperlinkActionsRuleTests
         var result = await Run(await Fixture(Build("dictionary", followingFile: file,
             referencedFileObject: "(target.pdf)", referencedFileTail: file.Contains("/Type", StringComparison.Ordinal) ? "/Filespec" : "false")));
         var facts = Assert.Single(result.Documents).Facts!;
-        Assert.Null(facts.Basics.ParseError); Assert.Empty(facts.MultipleHyperlinkActions);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Null(facts.Basics.ParseError);
+        var qualifiedType = file.Contains("/Type", StringComparison.Ordinal);
+        if (qualifiedType) Assert.Equal(2, Assert.Single(facts.MultipleHyperlinkActions).Count);
+        else Assert.Empty(facts.MultipleHyperlinkActions);
+        Assert.Equal(qualifiedType ? CheckStatus.Fail : CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
     }
 
     [Theory]

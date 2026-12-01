@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5203：页面链接动作链中的间接 Filespec Type。** 书签侧资格见提交 `ba3e988`。依据 PDF Reference 1.7 第64页和表3.41第182页，页面读取器现可在确认页树、批注类型、矩形及页归属后查找一次 Type。返回名称必须是 Filespec。完整动作链、批注唯一归属和捕获摘要决定是否发布发现。F 字符串、结构索引与 Type 各有独立回调。错误名称、引用链、归属冲突与不完整动作尾保留未知。FDA5203 仍为 Partial。
+
+四项真实 PDF 红测均通过解析、Processed 和完整页树前提，随后在规则断言得到预期 Fail、实际 NotEvaluated。最终六组通过 **717/717**，含新增59、原页面278、书签328、消费者52，失败和跳过均为0。717个唯一测试 ID 对应同一程序集 `3b83d6bf927a46183b84dbef732f2b58f71c6939a987db654b4a34e22e5b5281` 和源码清单 `301b097c5ffb79d30d6291e477ff415fb662bb876670df911ca686fb9a670f44`，七个交付输入均已绑定。只读自审覆盖页面身份、发布条件、回调隔离、取消和输入变化。目录167条，canonical SHA `3ab1a2f975b31c863e3c14ecb83af67d4ff7fa19c6a05f76a0d1bb3e21032eee`。
+
+本机入口 `scripts/local-check/native-no-delete/run-package-regression.ps1`，资格目录 `remaining107-qualification-20261201-v1`。红测和新增组在 `.artifacts/local-check/fda5203-indirect-filespec-type-{red,candidate}-20261201`，五个复用组在同级 `fda5203-indirect-filespec-type-{page-files,page-other,bookmark-files,bookmark-other,consumers}-20261202`。各摘要载有精确筛选式、构建路径和 TRX 摘要。构建退出0，红测退出1，六个最终测试组退出0。进程树已停止，逐组证据及跨日副本均校验 SHA。证据副本位于 `backups/fda-resume-20261201/evidence/`，两轮构建的 bin/obj 已移入回收站。PdfPig-v81、PDF-validator-v72、file-v148。库存67/56/24，待完整覆盖80。下一项 FDA5205 核对显式网页 Base 和单斜杠根路径的 URI 解析依据。
+
 **FDA5103：书签动作链Filespec Type一跳名称（仍Partial，限定只读自审和最终回归通过）。** 5057已提交`0dfdb46`；5100–5102既有编码/历史/解析/命名页依赖保留。实际读取PDF Reference1.7第182–183页表3.41及第64页一般间接对象等价，Type为Filespec名称且无直接对象限制；来源SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`，记录`.artifacts/local-check/fda5103-indirect-filespec-type-source-20261201/README.md`。新增独立默认空resolveFileType，经书签调用方显式启用；原F字符串回调不授权Type。只读一次对象并要求精确NameToken Filespec，动作/书签/导航三层扣预算及取消门槛保留；页面调用方不启用此回调。
 
 red四项在真实解析/Processed/书签存在后预期Fail实际NE。candidate新增**53/53**，bookmark-files **107/107**、bookmark-other **168/168**、page-files **113/113**、page-other **165/165**、consumers **52/52**；五类**658/658、0失败/跳过**，658唯一ID，同一构建。覆盖链首/尾/数组/间接Next、Type与F独立组合、名称/类型/链拒绝、来源日期/Partial、完整书签/页面隔离、默认关闭/独立回调调用次数、工作/深度/链接预算、普通I/O/输入变化/取消及捕获额度。旧间接Type对照按新资格改为明确计数2，其余字段仍未知。完整动作/书签读取器、消费者、实际接入和本次差异限定只读自审通过，无子代理。下一项页面夹具长输出截断仅用于定位，未作为完整审阅证据。
