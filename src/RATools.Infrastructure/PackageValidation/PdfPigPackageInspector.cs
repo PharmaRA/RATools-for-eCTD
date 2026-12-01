@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v77";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v78";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -244,8 +244,8 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                         Count(0);
                         if (key is not ("Type" or "S" or "D")) return PdfOpeningZoomKind.Unknown;
                     }
-                    if (Get(action, "S") is not NameToken { Data: "GoTo" } ||
-                        action.ContainsKey(NameToken.Type) && Get(action, "Type") is not NameToken { Data: "Action" })
+                    if (ActionName(Get(action, "S")) != "GoTo" ||
+                        action.ContainsKey(NameToken.Type) && ActionName(Get(action, "Type")) != "Action")
                         return PdfOpeningZoomKind.Unknown;
                     opening = Get(action, "D");
                     if (opening is IndirectReferenceToken destinationReference)
@@ -292,6 +292,26 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
             }
 
             static bool Coordinate(IToken value) => value is NullToken || value is NumericToken number && double.IsFinite(number.Double);
+
+            string? ActionName(IToken? value)
+            {
+                if (value is NameToken name) return name.Data;
+                if (value is not IndirectReferenceToken reference) return null;
+                Count(0);
+                try
+                {
+                    // Tables 8.43/8.49 allow name objects; section 3.2.9 permits
+                    // indirect representation. Qualify one lookup, never a chain.
+                    var resolved = document.Structure.GetObject(reference.Data)?.Data;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return (resolved as NameToken)?.Data;
+                }
+                catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    throw;
+                }
+            }
         }
         public IReadOnlyList<PdfFontObservation> ReadFonts()
         {
