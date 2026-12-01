@@ -14,6 +14,64 @@ public sealed class FdaTextLengthBindingTests
     [InlineData(1026, 10, 2)]
     [InlineData(1026, 1, 1)]
     [InlineData(1026, 0, 0)]
+    public async Task Latin1SharesCharacterAndFindingBudgets(long characters, int remaining, int count)
+    {
+        var fixture = await Fixture("both", characters, new string('\u00e9', 513));
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, remaining, CancellationToken.None));
+        Assert.Equal(count, check.Findings.Count); Assert.Equal(count > 0 ? CheckStatus.Fail : CheckStatus.NotEvaluated, check.Status);
+    }
+
+    [Theory]
+    [InlineData("keywords", CheckStatus.Fail)]
+    [InlineData("default-keywords", CheckStatus.NotEvaluated)]
+    [InlineData("missing-explicit", CheckStatus.NotEvaluated)]
+    [InlineData("unknown-keywords", CheckStatus.Fail)]
+    [InlineData("wrong-rules", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-xml", CheckStatus.NotEvaluated)]
+    [InlineData("historical-document", CheckStatus.NotEvaluated)]
+    [InlineData("duplicate-title", CheckStatus.NotEvaluated)]
+    public async Task Latin1KeepsBoundRawEvidenceAndIndependentTitle(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario, value: new string('\u00ff', 513));
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(expected, check.Status); Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+        if (scenario == "unknown-keywords") Assert.Equal("title", Assert.Single(check.Findings).Location.FieldPath);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Latin1DuplicateKeywordsDoNotConsumeIndependentTitleBudget(bool reverse)
+    {
+        var fixture = await Fixture("both", characters: 513, value: new string('\u00e9', 513), duplicateKeywords: "Short", reverseAttributes: reverse);
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 1, CancellationToken.None));
+        Assert.Equal(CheckStatus.Fail, check.Status); Assert.Equal("title", Assert.Single(check.Findings).Location.FieldPath);
+    }
+
+    [Fact]
+    public async Task Latin1CompleteRangesHaveEqualCountsAndKeepCancellation()
+    {
+        var letters = new string(Enumerable.Range(0xc0, 23).Concat(Enumerable.Range(0xd8, 31)).Concat(Enumerable.Range(0xf8, 8)).Select(code => (char)code).ToArray());
+        Assert.Equal(62, letters.Length);
+        var value = string.Concat(Enumerable.Repeat(letters, 9));
+        Assert.Equal(558, value.Length); Assert.Equal(value.Length, value.EnumerateRunes().Count());
+        Assert.Equal(value.Length, new System.Globalization.StringInfo(value).LengthInTextElements);
+        var fixture = await Fixture("both", value: value);
+        var check = Assert.Single(FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 2, CancellationToken.None));
+        Assert.Equal(CheckStatus.Fail, check.Status); Assert.Equal(2, check.Findings.Count);
+        Assert.All(check.Findings, finding => Assert.StartsWith("558 characters", finding.Actual));
+        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => FdaTextLengthRule.Inspect(fixture.Input, fixture.Lifecycle,
+            fixture.Context, 2, cancellation.Token).ToArray());
+    }
+
+    [Theory]
+    [InlineData(512, 10, 0)]
+    [InlineData(513, 10, 1)]
+    [InlineData(1025, 10, 1)]
+    [InlineData(1026, 10, 2)]
+    [InlineData(1026, 1, 1)]
+    [InlineData(1026, 0, 0)]
     public async Task KanaSharesCharacterAndFindingBudgets(long characters, int remaining, int count)
     {
         var fixture = await Fixture("both", characters, new string('\u304c', 513));

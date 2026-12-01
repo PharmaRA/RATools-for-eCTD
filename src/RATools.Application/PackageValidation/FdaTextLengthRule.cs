@@ -93,14 +93,14 @@ internal static class FdaTextLengthRule
             {
                 if (findings.Count >= remaining) return;
                 findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
-                    "The retained leaf title or explicit keywords value already exceeds 512 characters (printable ASCII, basic CJK, precomposed Hangul or qualified Kana letters).",
+                    "The retained leaf title or explicit keywords value already exceeds 512 characters (printable ASCII, qualified Latin-1 letters, basic CJK, precomposed Hangul or qualified Kana letters).",
                     location with { Files = [new(target.SourceId, document.LogicalPath)] }, Expected: "At most 512 characters",
-                    Actual: length.ToString(CultureInfo.InvariantCulture) + " characters (printable ASCII, basic CJK, precomposed Hangul or qualified Kana letters)",
+                    Actual: length.ToString(CultureInfo.InvariantCulture) + " characters (printable ASCII, qualified Latin-1 letters, basic CJK, precomposed Hangul or qualified Kana letters)",
                     RecommendedAction: "Review future title and keyword naming conventions. This check does not truncate or rewrite the submitted value."));
             }
         }
         yield return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : CheckStatus.NotEvaluated,
-            "Only overlength current leaf titles and explicit keywords composed of printable ASCII, basic CJK (U+4E00-U+9FFF), precomposed Hangul syllables (U+AC00-U+D7A3) or Kana letters (U+3041-U+3096, U+30A1-U+30FA) are qualified. These values have equal UTF-16, scalar and grapheme counts. No normalization is performed. Retained overlength evidence survives incomplete reading; decomposed Jamo, combining Kana marks, halfwidth forms, other Unicode counting, other text scopes and complete compliance remain unqualified. No Pass is emitted.", findings);
+            "Only overlength current leaf titles and explicit keywords composed of printable ASCII, Latin-1 letters (U+00C0-U+00D6, U+00D8-U+00F6, U+00F8-U+00FF), basic CJK (U+4E00-U+9FFF), precomposed Hangul syllables (U+AC00-U+D7A3) or Kana letters (U+3041-U+3096, U+30A1-U+30FA) are qualified. These values have equal UTF-16, scalar and grapheme counts. No normalization is performed. Retained overlength evidence survives incomplete reading; combining accents, other Latin ranges, decomposed Jamo, combining Kana marks, halfwidth forms, other Unicode counting, other text scopes and complete compliance remain unqualified. No Pass is emitted.", findings);
     }
 
     private static ParsedXmlAttributeValue? UniqueKeywords(ParsedXmlElement element, ref int work, CancellationToken token)
@@ -125,11 +125,12 @@ internal static class FdaTextLengthRule
             token.ThrowIfCancellationRequested();
             characters--;
             // UAX #29 revision 47 GB6-GB8/GB999: adjacent precomposed LV/LVT syllables
-            // break independently. Qualified Kana letters have GCB=Other and no InCB
+            // break independently. Qualified Kana and Latin-1 letters have GCB=Other and no InCB
             // or pictographic property in Unicode 17.0.0; GB999 supplies the boundary.
             // Combining marks, halfwidth forms, Jamo and format characters stay excluded.
             if (character is not (>= ' ' and <= '~') and not (>= '\u4e00' and <= '\u9fff') and not (>= '\uac00' and <= '\ud7a3') and
-                not (>= '\u3041' and <= '\u3096') and not (>= '\u30a1' and <= '\u30fa')) return false;
+                not (>= '\u3041' and <= '\u3096') and not (>= '\u30a1' and <= '\u30fa') and
+                not (>= '\u00c0' and <= '\u00d6') and not (>= '\u00d8' and <= '\u00f6') and not (>= '\u00f8' and <= '\u00ff')) return false;
         }
         return true;
     }
