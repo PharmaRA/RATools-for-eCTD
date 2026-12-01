@@ -54,9 +54,10 @@ internal static class FdaStfCrossReferenceRule
                 if (!stfs.TryGetValue(document.Document.LogicalPath, out var matches)) stfs.Add(document.Document.LogicalPath, matches = []);
                 matches.Add(document);
             }
-            // A recovery observation qualifies only a content target here, never a source
-            // with fabricated owners/references or a completed ordinary STF inventory.
+            // Recovered target identity does not itself qualify source references;
+            // the separate source reader below requires complete original structure.
             var recoveredTargets = new Dictionary<string, string>(StringComparer.Ordinal);
+            var recoveryDocuments = new List<ParsedStudyTaggingFile>();
             if (xmlByDigest.TryGetValue(packages.Target.InputDigest, out var targetXml) && targetXml.Count == 1)
             {
                 var xml = targetXml[0];
@@ -79,6 +80,7 @@ internal static class FdaStfCrossReferenceRule
                             !files.TryGetValue(document.LogicalPath, out var file) || file.Sha256 != document.CapturedSha256 ||
                             !QualifiedRecovery(xml, document)) continue;
                         recoveredTargets.TryAdd(document.LogicalPath, packages.Target.SourceId);
+                        recoveryDocuments.Add(document);
                     }
                 }
             }
@@ -138,6 +140,48 @@ internal static class FdaStfCrossReferenceRule
                             [new(bound.SourceId, bound.Document.LogicalPath), new(targetSource, path)] },
                         Expected: "A referenced content file that is not another STF", Actual: path));
                     retainProgress?.Invoke(new(RuleId, CheckStatus.Fail, "A reference to another STF is established; other references may remain unqualified.", findings.ToArray()));
+                }
+            }
+
+            if (lifecycle.InputDigest == packages.Target.InputDigest && lifecycle.HistoryManifestDigest == packages.Baseline.Digest &&
+                lifecycle.RulesDigest == context.Catalog.Digest && lifecycle.AssetManifestDigest == context.Assets.Digest &&
+                lifecycle.LimitsDigest == packages.Target.Limits.Digest() && recoveryDocuments.Count > 0)
+            {
+                foreach (var document in recoveryDocuments)
+                {
+                    Tick();
+                    var references = FdaRecoveredStfReferenceReader.Read(packages.Target, targetXml![0], document,
+                        context, lifecycle.ProfileSnapshotId, Tick);
+                    foreach (var reference in references)
+                    {
+                        Tick();
+                        if (reference.Leaf is not { } leaf || QualifiedContentHref(leaf) is not { } href) continue;
+                        PackageReference content;
+                        try { content = PackageLogicalPath.ResolveReference(packages.Target.Manifest.SequenceNumber + "/index.xml", href); }
+                        catch (ArgumentException) { continue; }
+                        if (content.LogicalPath is not { } path || content.Query is not null || content.Fragment is not null ||
+                            !path.StartsWith(packages.Target.Manifest.SequenceNumber + "/", StringComparison.Ordinal) || path == document.LogicalPath) continue;
+                        var count = 0;
+                        foreach (var file in packages.Target.Manifest.Files) { Tick(); if (file.LogicalPath == path) count++; }
+                        if (count != 1) continue;
+                        string targetSource;
+                        if (stfs.TryGetValue(path, out var targets))
+                        {
+                            if (targets.Count != 1 || !ActualStf(targets[0])) continue;
+                            targetSource = targets[0].SourceId;
+                        }
+                        else if (recoveredTargets.TryGetValue(path, out var recoveredSource)) targetSource = recoveredSource;
+                        else continue;
+                        if (remaining <= 0) continue;
+                        remaining--;
+                        findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
+                            "This independently qualified recovered STF doc-content resolves through a current backbone leaf to another actual STF file.",
+                            reference.Element.Location with { FieldPath = "doc-content/@xlink:href", Files =
+                                [new(packages.Target.SourceId, document.LogicalPath), new(targetSource, path)] },
+                            Expected: "A referenced content file that is not another STF", Actual: path));
+                        retainProgress?.Invoke(new(RuleId, CheckStatus.Fail, "A recovered STF source references another STF; remaining recovery scope is unqualified.", findings.ToArray()));
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
                 }
             }
 
@@ -244,7 +288,7 @@ internal static class FdaStfCrossReferenceRule
         catch (CrossReferenceWorkLimitException) { incomplete = true; }
         cancellationToken.ThrowIfCancellationRequested();
         return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : applicable ? CheckStatus.Pass : CheckStatus.NotApplicable,
-            "Checked actual target STFs and qualified current-owner historical sources through exact leaf/content references, including separately qualified current regional-misclassification content targets. Recovery does not qualify source references or ordinary inventory. Retained root and reference facts can establish another STF despite later tail damage. Self-reference interpretation and content identities outside completed XML discovery remain unqualified; local passes do not establish full FDA 1799 coverage.", findings);
+            "Checked actual target STFs and qualified current-owner historical sources through exact leaf/content references, including separately qualified current regional-misclassification content targets. Complete DTD-valid recovered sources have independent connected-tree and original-reference qualification through current ICH leaves; they are not added to ordinary bindings or inventory. Ordinary retained root/reference facts can establish another STF despite later tail damage. Recovered source tail damage, historical reference expansion, self-reference interpretation and other unqualified content identities remain unknown; local passes do not establish full FDA 1799 coverage.", findings);
 
         void Tick() { cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) throw new CrossReferenceWorkLimitException(); }
     }

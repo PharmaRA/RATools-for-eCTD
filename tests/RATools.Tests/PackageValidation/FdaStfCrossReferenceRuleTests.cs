@@ -13,6 +13,232 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaStfCrossReferenceRuleTests
 {
     [Theory]
+    [InlineData("source-recovered")]
+    [InlineData("source-recovered-alias")]
+    [InlineData("source-recovered-unknown")]
+    [InlineData("source-recovered-target")]
+    public async Task RecoveredSourceCannotReferenceAnotherActualStf(string scenario)
+    {
+        var fixture = await Fixture(scenario); var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates,
+            document => document.LogicalPath == "0001/m4/study/stf-a.xml");
+        Assert.True(recovered.ReadComplete); Assert.Equal(CheckStatus.Pass, recovered.DtdStatus);
+        Assert.Contains("stf-dtd", recovered.ResolvedAssets);
+        Assert.Contains(recovered.Elements, element => element.LocalName == "doc-content");
+        Assert.DoesNotContain(PackageStfBindingReader.Read(fixture.Packages, fixture.Lifecycle, fixture.Context, default).Documents,
+            document => document.Document.LogicalPath == recovered.LogicalPath);
+        var check = Inspect(fixture);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal(recovered.LogicalPath, finding.Location.LogicalPath);
+        Assert.Equal("0001/m4/study/b.xml", finding.Actual);
+    }
+
+    [Theory]
+    [InlineData("source-recovered-unknown-first", CheckStatus.Fail)]
+    [InlineData("source-recovered-nested", CheckStatus.Fail)]
+    [InlineData("source-recovered-target-tail", CheckStatus.Fail)]
+    [InlineData("source-recovered-tail", CheckStatus.NotEvaluated)]
+    [InlineData("source-recovered-self", CheckStatus.NotEvaluated)]
+    [InlineData("source-recovered-missing-leaf", CheckStatus.NotEvaluated)]
+    [InlineData("source-recovered-query", CheckStatus.NotEvaluated)]
+    [InlineData("source-recovered-direct", CheckStatus.NotEvaluated)]
+    [InlineData("source-recovered-history", CheckStatus.NotEvaluated)]
+    [InlineData("source-recovered-ordinary", CheckStatus.NotEvaluated)]
+    public async Task RecoveredSourceKeepsExplicitCurrentReferenceScope(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario);
+        var recovered = Assert.Single(Assert.Single(fixture.Lifecycle.XmlInspections).StudyTaggingFiles.RegionalMisclassificationCandidates,
+            document => document.LogicalPath.EndsWith("stf-a.xml", StringComparison.Ordinal));
+        Assert.Equal(scenario != "source-recovered-tail", recovered.ReadComplete);
+        var check = Inspect(fixture);
+        Assert.Equal(expected, check.Status); Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, check.Findings.Count);
+        if (expected == CheckStatus.Fail) Assert.Equal("0001/m4/study/b.xml", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("capture")]
+    [InlineData("root-name")]
+    [InlineData("root-namespace")]
+    [InlineData("root-path")]
+    [InlineData("root-node")]
+    [InlineData("no-dtd")]
+    [InlineData("duplicate-element")]
+    [InlineData("regional-complete")]
+    [InlineData("regional-pass")]
+    [InlineData("regional-kind")]
+    [InlineData("regional-profile")]
+    [InlineData("no-regional")]
+    [InlineData("duplicate-regional")]
+    [InlineData("duplicate-candidate")]
+    [InlineData("cross-collection")]
+    [InlineData("xml-rules")]
+    [InlineData("xml-assets")]
+    [InlineData("xml-limits")]
+    [InlineData("xml-duplicate")]
+    [InlineData("lifecycle-rules")]
+    [InlineData("lifecycle-assets")]
+    public async Task RecoveredSourceStillRequiresIndependentRecoveryIdentity(string scenario)
+    {
+        var fixture = AlterRecovery(await Fixture("source-recovered"), scenario);
+        var check = Inspect(fixture);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("source-unread")]
+    [InlineData("source-dtd")]
+    [InlineData("source-location")]
+    [InlineData("source-disconnected")]
+    [InlineData("source-duplicate-child")]
+    [InlineData("source-default-href")]
+    [InlineData("source-raw-href")]
+    [InlineData("source-duplicate-href")]
+    [InlineData("index-unread")]
+    [InlineData("index-dtd")]
+    [InlineData("index-pin")]
+    [InlineData("index-doctype")]
+    [InlineData("index-root")]
+    [InlineData("index-disconnected")]
+    [InlineData("leaf-location")]
+    [InlineData("leaf-parent")]
+    [InlineData("leaf-default-href")]
+    [InlineData("leaf-raw-href")]
+    public async Task RecoveredSourceRequiresCompleteOriginalStructureAndLeaf(string scenario)
+    {
+        var fixture = AlterRecoveredSource(await Fixture("source-recovered"), scenario);
+        var check = Inspect(fixture);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("source-recovered-unknown", "source-raw-unknown-href")]
+    [InlineData("source-recovered-unknown-first", "source-raw-unknown-href")]
+    public async Task RecoveredSourceUnknownReferenceDoesNotHideQualifiedReference(string scenario, string mutation)
+    {
+        var fixture = AlterRecoveredSource(await Fixture(scenario), mutation);
+        var check = Inspect(fixture);
+        Assert.Equal(CheckStatus.Fail, check.Status); Assert.Equal("0001/m4/study/b.xml", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task RecoveredSourceKeepsFindingAllowance(int remaining, CheckStatus expected)
+    {
+        var fixture = await Fixture("source-recovered");
+        var check = FdaStfCrossReferenceRule.Inspect(fixture.Packages, fixture.Lifecycle, fixture.Context, remaining, default)!;
+        Assert.Equal(expected, check.Status); Assert.Equal(remaining, check.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecoveredSourceCancellationRetainsPendingOrKnownFailure(bool afterFailure)
+    {
+        var fixture = await Fixture("source-recovered"); using var cancellation = new CancellationTokenSource();
+        RuleCheckResult? retained = null;
+        Assert.ThrowsAny<OperationCanceledException>(() => FdaStfCrossReferenceRule.Inspect(fixture.Packages, fixture.Lifecycle,
+            fixture.Context, 1, cancellation.Token, result => { retained = result; if (!afterFailure || result.Status == CheckStatus.Fail) cancellation.Cancel(); }));
+        Assert.Equal(afterFailure ? CheckStatus.Fail : CheckStatus.NotEvaluated, retained!.Status);
+    }
+
+    [Theory]
+    [InlineData("valid", "2008-03-09", CheckStatus.NotApplicable)]
+    [InlineData("valid", "2008-03-10", CheckStatus.Fail)]
+    [InlineData("valid", null, CheckStatus.NotEvaluated)]
+    [InlineData("missing-source", "2026-12-01", CheckStatus.NotEvaluated)]
+    public async Task RecoveredSourceKeepsArchivedSourceAndDate(string variant, string? date, CheckStatus expected)
+    {
+        var fixture = await Fixture("source-recovered", variant, date);
+        Assert.Equal(expected, Inspect(fixture).Status);
+    }
+
+    [Fact]
+    public async Task RecoveredSourceUsesOneBoundedFrozenWorkAllowance()
+    {
+        var fixture = await Fixture("source-recovered"); var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var capture = (Capture)fixture.Packages.Target;
+        RuleCheckResult WithBudget(int work)
+        {
+            capture.Limits = new() { MaxXmlNodes = work };
+            var changed = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, capture.Limits.Digest(),
+                xml.Backbones, xml.Checks, xml.RulesDigest, xml.StudyTaggingFiles);
+            var lifecycle = new PackageLifecycleInspection(fixture.Packages, fixture.Lifecycle.ProfileSnapshotId, [changed],
+                fixture.Lifecycle.Events, fixture.Lifecycle.States, fixture.Lifecycle.Checks, fixture.Context.Catalog.Digest, fixture.Context.Assets.Digest);
+            return FdaStfCrossReferenceRule.Inspect(fixture.Packages, lifecycle, fixture.Context, 1, default)!;
+        }
+        var lower = 1; var upper = 16384;
+        Assert.Equal(CheckStatus.NotEvaluated, WithBudget(lower).Status); Assert.Equal(CheckStatus.Fail, WithBudget(upper).Status);
+        while (upper - lower > 1) { var middle = (lower + upper) / 2; if (WithBudget(middle).Status == CheckStatus.Fail) upper = middle; else lower = middle; }
+        Assert.Empty(WithBudget(lower).Findings); Assert.Single(WithBudget(upper).Findings);
+    }
+
+    private static FixtureData AlterRecoveredSource(FixtureData fixture, string scenario)
+    {
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var recovered = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        var sourceElements = recovered.Elements.Select(element => new ParsedXmlElement(element.NodePath,
+            scenario == "source-disconnected" && element.LocalName == "doc-content" ? "/missing" : element.ParentPath,
+            element.Name, element.LocalName, element.NamespaceUri,
+            ChangedAttributes(element, "source"), scenario == "source-duplicate-child" && element.Children.Count > 0
+                ? element.Children.Concat([element.Children[0]]) : element.Children, element.Text,
+            scenario == "source-location" && element.LocalName == "doc-content" ? element.Location with { NodePath = "/other" } : element.Location)).ToArray();
+        var changedSource = new ParsedStudyTaggingFile(recovered.LogicalPath, recovered.CapturedSha256, scenario != "source-unread",
+            scenario == "source-dtd" ? CheckStatus.Fail : recovered.DtdStatus, recovered.SystemIdentifier, sourceElements,
+            recovered.ProcessingInstructions, recovered.ResolvedAssets);
+        var index = Assert.Single(xml.Backbones, document => document.Kind == BackboneKind.Ich);
+        var indexElements = index.Elements.Select(element => new ParsedXmlElement(element.NodePath,
+            scenario == "index-disconnected" && element.Attribute("ID") == "b" ? "/missing" : element.ParentPath,
+            scenario == "index-root" && element.ParentPath is null ? "other" : element.Name, element.LocalName, element.NamespaceUri,
+            ChangedAttributes(element, element.Attribute("ID") == "b" ? "leaf" : "none"), element.Children, element.Text, element.Location)).ToArray();
+        var changedIndex = new ParsedBackbone(index.LogicalPath, index.ProfileSnapshotId, index.Kind, scenario != "index-unread",
+            scenario == "index-dtd" ? CheckStatus.Fail : index.DtdStatus, scenario == "index-doctype" ? "other" : index.DocumentTypeName,
+            index.SystemIdentifier, index.PublicIdentifier, indexElements, index.Nodes, index.Leaves.Select(leaf => leaf.Id != "b" ? leaf : leaf with
+            { ParentNodePath = scenario == "leaf-parent" ? "/missing" : leaf.ParentNodePath,
+                Location = scenario == "leaf-location" ? leaf.Location with { LeafId = "other" } : leaf.Location }),
+            index.IdIndex.Values.SelectMany(value => value), scenario == "index-pin" ? [] : index.ResolvedAssets);
+        var changed = new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, xml.LimitsDigest,
+            xml.Backbones.Select(document => document == index ? changedIndex : document), xml.Checks, xml.RulesDigest,
+            new(xml.StudyTaggingFiles.InventoryComplete, xml.StudyTaggingFiles.Documents, xml.StudyTaggingFiles.Findings, [changedSource]));
+        return fixture with { Lifecycle = new(fixture.Packages, fixture.Lifecycle.ProfileSnapshotId, [changed], fixture.Lifecycle.Events,
+            fixture.Lifecycle.States, fixture.Lifecycle.Checks, fixture.Context.Catalog.Digest, fixture.Context.Assets.Digest) };
+
+        IEnumerable<ParsedXmlAttributeValue> ChangedAttributes(ParsedXmlElement element, string prefix)
+        {
+            var values = element.Attributes.Values.Select(attribute => attribute.LocalName != "href" ? attribute : attribute with
+            {
+                IsDefault = attribute.IsDefault || scenario == prefix + "-default-href",
+                ExplicitValue = scenario == prefix + "-raw-href" || scenario == "source-raw-unknown-href" && attribute.Value.Contains("missing", StringComparison.Ordinal)
+                    ? "different" : attribute.ExplicitValue
+            }).ToList();
+            if (scenario == prefix + "-duplicate-href" && values.FirstOrDefault(attribute => attribute.LocalName == "href") is { } href)
+                values.Add(href with { Name = "alias:href" });
+            return values;
+        }
+    }
+
+    [Fact]
+    public async Task RecoveredSourceReferenceStreamRetainsFirstBeforeLaterWorkFailure()
+    {
+        var fixture = await Fixture("source-recovered-two");
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var source = Assert.Single(xml.StudyTaggingFiles.RegionalMisclassificationCandidates);
+        Assert.Equal(2, source.Elements.Count(element => element.LocalName == "doc-content"));
+        var failLaterWork = false;
+        using var references = FdaRecoveredStfReferenceReader.Read(fixture.Packages.Target, xml, source,
+            fixture.Context, fixture.Lifecycle.ProfileSnapshotId, () =>
+            { if (failLaterWork) throw new IOException("Synthetic later reference work failure"); }).GetEnumerator();
+        Assert.True(references.MoveNext());
+        var retained = references.Current;
+        Assert.Equal(StfReferenceStatus.Resolved, retained.Status);
+        Assert.Equal("b", retained.Leaf!.Id);
+        failLaterWork = true;
+        Assert.Throws<IOException>(() => references.MoveNext());
+        Assert.Equal("b", retained.Leaf.Id);
+    }
+
+    [Theory]
     [InlineData("recovered-target", CheckStatus.Fail)]
     [InlineData("recovered-target-tail", CheckStatus.Fail)]
     [InlineData("recovered-unknown", CheckStatus.NotEvaluated)]
@@ -437,34 +663,45 @@ public sealed class FdaStfCrossReferenceRuleTests
             var bPath = scenario is "historical-target" or "historical-leaf" or "historical-source" or "historical-owner-fragment" or "missing-history" ? "../0000/m4/study/b.xml" :
                 scenario == "alias-self" ? "m4/study/stf-a.xml" : scenario == "nonxml-unprobed" ? "m4/study/b.pdf" : "m4/study/b.xml";
             if (scenario != "historical-only" && scenario != "missing-leaf") section.Add(Leaf("b", bPath));
-            if (scenario == "two-references") section.Add(Leaf("b-alias", bPath));
+            if (scenario is "two-references" or "source-recovered-alias") section.Add(Leaf("b-alias", bPath));
             if (scenario == "recovered-independent") section.Add(Leaf("c", "m4/study/c.xml"));
             var root = new XElement(XName.Get("ectd", "http://www.ich.org/ectd"), new XAttribute(XNamespace.Xmlns + "ectd", "http://www.ich.org/ectd"),
                 new XAttribute(XNamespace.Xmlns + "xlink", "http://www.w3c.org/1999/xlink"), new XAttribute("dtd-version", "3.2"),
                 new XElement("m1-administrative-information-and-prescribing-information", Leaf("regional", "m1/us/us-regional.xml")),
                 new XElement("m4-nonclinical-study-reports", section));
-            if (scenario.StartsWith("recovered-", StringComparison.Ordinal))
+            if (scenario.StartsWith("recovered-", StringComparison.Ordinal) || scenario is "source-recovered-target" or "source-recovered-target-tail")
             {
                 var target = section.Elements("leaf").Single(element => (string?)element.Attribute("ID") == "b");
                 target.Remove();
                 root.Element("m1-administrative-information-and-prescribing-information")!.Add(target);
             }
+            if (scenario.StartsWith("source-recovered", StringComparison.Ordinal))
+            {
+                var sourceLeaf = section.Elements("leaf").Single(element => (string?)element.Attribute("ID") == "a");
+                sourceLeaf.Remove();
+                root.Element("m1-administrative-information-and-prescribing-information")!.Add(sourceLeaf);
+            }
             var index = new XDocument(new XDocumentType("ectd:ectd", null, "util/dtd/ich-ectd-3-2.dtd", null), root).ToString();
             if (scenario == "index-tail") index = index[..^8];
             _files[sequence + "/index.xml"] = Encoding.UTF8.GetBytes(index);
             var reference = scenario == "self" ? "../../index.xml#a" : scenario == "direct-file" ? "b.xml" :
-                scenario == "historical-leaf" ? "../../../0000/index.xml#b" : "../../index.xml#b";
+                scenario is "historical-leaf" or "source-recovered-history" ? "../../../0000/index.xml#b" : scenario == "source-recovered-alias" ? "../../index.xml#b-alias" :
+                scenario == "source-recovered-self" ? "../../index.xml#a" : scenario == "source-recovered-missing-leaf" ? "../../index.xml#missing" :
+                scenario == "source-recovered-query" ? "../../index.xml?query#b" : scenario == "source-recovered-direct" ? "b.xml" : "../../index.xml#b";
             var content = scenario == "no-references" ? "" : "<doc-content xlink:href='" + reference + "'/>";
-            if (scenario == "unknown-second") content += "<doc-content xlink:href='../../../0000/index.xml#missing'/>";
+            if (scenario is "unknown-second" or "source-recovered-unknown") content += "<doc-content xlink:href='../../../0000/index.xml#missing'/>";
+            if (scenario == "source-recovered-two") content += "<doc-content xlink:href='../../index.xml#b'/>";
+            if (scenario == "source-recovered-unknown-first") content = "<doc-content xlink:href='../../../0000/index.xml#missing'/>" + content;
+            if (scenario == "source-recovered-nested") content = "<content-block><block-title>Content</block-title>" + content + "</content-block>";
             if (scenario == "two-references") content += "<doc-content xlink:href='../../index.xml#b-alias'/>";
             if (scenario == "recovered-independent") content += "<doc-content xlink:href='../../index.xml#c'/>";
             var source = Stf("A", content);
             var targetStf = Stf(scenario == "same-study" ? "A" : "B", "");
-            if (scenario == "source-tail") source = source[..^8];
-            if (scenario is "target-tail" or "recovered-target-tail") targetStf = targetStf[..^8];
+            if (scenario is "source-tail" or "source-recovered-tail") source = source[..^8];
+            if (scenario is "target-tail" or "recovered-target-tail" or "source-recovered-target-tail") targetStf = targetStf[..^8];
             if (scenario == "recovered-unknown") targetStf = "<!DOCTYPE ectd:study SYSTEM '../../util/dtd/ich-stf-v2-2.dtd'><ectd:study dtd-version='";
             if (scenario == "recovered-ordinary") targetStf = "<other/>";
-            if (scenario == "ordinary-xml" || scenario == "no-stf") targetStf = "<other/>";
+            if (scenario is "ordinary-xml" or "no-stf" or "source-recovered-ordinary") targetStf = "<other/>";
             if (scenario == "unknown-target") targetStf = "<unknown";
             if (scenario == "wrong-target-root") targetStf = "<!DOCTYPE ectd:study SYSTEM '../../util/dtd/ich-stf-v2-2.dtd'><other/>";
             if (!oldSource && scenario is not ("historical-only" or "no-stf")) _files[sequence + "/m4/study/stf-a.xml"] = Encoding.UTF8.GetBytes(source);
