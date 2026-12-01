@@ -1,5 +1,9 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5205：显式网页 Base 下的单斜杠根路径。** 5203 已提交 `e80b1a5`。PDF Reference 1.7 第662–663页表8.56/8.57规定 URI 动作由 Catalog Base 解析，RFC 2396 附录 C.1 给出 `/g` 继承网页来源的例子。页面读取器先识别前导斜杠，再按显式 HTTP(S) Base 解析简单 ASCII 根路径。三个真实 PDF 均在解析成功、Processed 和完整页数前提后复现预期 Fail、实际 NotEvaluated。修复后，HTTPS、带端口的 HTTP 和站点根 `/` 均报告 Web。双斜杠、无合格 Base、编码路径、查询和片段保持未知。完整页身份和隐私断言通过只读自审。
+
+本机入口 `scripts/local-check/native-no-delete/run-package-regression.ps1`，资格 `remaining107-qualification-20261201-v1`。证据在 `.artifacts/local-check/fda5205-root-path-{red,candidate,consumers}-20261202/`。红测构建退出0、测试退出1，日志为 `Expected: Fail / Actual: NotEvaluated`。最终页面106/106、书签及消费者146/146，合计252个唯一用例全部通过，构建和测试退出0。两组共用程序集 `8ec25d3afe7bd9d60b896440472af03344454b3268832608530b877b4fc01380` 和源码清单 `bc4055e56d12fb70953d85407bbf7ba5e9c96151283d52f329bd2b0a3f09597b`，七个实现、测试和目录输入均已绑定。两份最终TRX摘要依次为 `14826ace4422076a4aa540bc6f595921a2a646d843b77daa82eaba1ed49bb9d5` 和 `4d3e0c7dd90dfd57c7fe437d4a860f97d6857df4c3ee91f73c473cc49c764261`。目录167条，canonical SHA `7cad853e8424ccae6a228e81c6bcff78159957ffb7380e13ce9e0da2a194f187`。证据已校验归档，两轮构建产物已移入回收站。PdfPig-v82、PDF-validator-v73、file-v148。仍 Partial，下一项 5210。
+
 **FDA5203：页面链接动作链中的间接 Filespec Type。** 书签侧资格见提交 `ba3e988`。依据 PDF Reference 1.7 第64页和表3.41第182页，页面读取器现可在确认页树、批注类型、矩形及页归属后查找一次 Type。返回名称必须是 Filespec。完整动作链、批注唯一归属和捕获摘要决定是否发布发现。F 字符串、结构索引与 Type 各有独立回调。错误名称、引用链、归属冲突与不完整动作尾保留未知。FDA5203 仍为 Partial。
 
 四项真实 PDF 红测均通过解析、Processed 和完整页树前提，随后在规则断言得到预期 Fail、实际 NotEvaluated。最终六组通过 **717/717**，含新增59、原页面278、书签328、消费者52，失败和跳过均为0。717个唯一测试 ID 对应同一程序集 `3b83d6bf927a46183b84dbef732f2b58f71c6939a987db654b4a34e22e5b5281` 和源码清单 `301b097c5ffb79d30d6291e477ff415fb662bb876670df911ca686fb9a670f44`，七个交付输入均已绑定。只读自审覆盖页面身份、发布条件、回调隔离、取消和输入变化。目录167条，canonical SHA `3ab1a2f975b31c863e3c14ecb83af67d4ff7fa19c6a05f76a0d1bb3e21032eee`。

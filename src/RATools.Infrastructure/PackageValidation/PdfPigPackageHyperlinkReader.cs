@@ -186,7 +186,10 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
         var text = Text(Resolve(Get(action, "URI")));
         if (string.IsNullOrEmpty(text) || text.Any(character => character is <= ' ' or > '~')) return PdfExternalHyperlinkKind.Unknown;
         Uri? uri;
-        if (Uri.TryCreate(text, UriKind.Absolute, out var absolute))
+        // A leading slash in a PDF URI action refers to the root of its Base
+        // (PDF Reference Table 8.57, RFC 2396 Appendix C.1). On some hosts
+        // System.Uri also accepts this spelling as an absolute file URI.
+        if (!text.StartsWith('/') && Uri.TryCreate(text, UriKind.Absolute, out var absolute))
         {
             if (!absolute.IsWellFormedOriginalString()) return PdfExternalHyperlinkKind.Unknown;
             uri = absolute;
@@ -195,7 +198,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
         {
             // PDF Reference Table 8.57 supplies the explicit base for relative URI actions.
             // Restrict this increment to simple ASCII paths; never infer a document-location base.
-            if (text.StartsWith('/') || text.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '_' or '-' or '~' or '/')) ||
+            if (text.StartsWith("//", StringComparison.Ordinal) || text.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '_' or '-' or '~' or '/')) ||
                 WebBase(catalog) is not { } basis || !Uri.TryCreate(text, UriKind.Relative, out var relative) || !relative.IsWellFormedOriginalString() ||
                 !Uri.TryCreate(basis, relative, out uri)) return PdfExternalHyperlinkKind.Unknown;
         }

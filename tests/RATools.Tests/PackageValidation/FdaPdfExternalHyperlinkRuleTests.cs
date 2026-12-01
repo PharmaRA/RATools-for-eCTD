@@ -15,6 +15,26 @@ public sealed class FdaPdfExternalHyperlinkRuleTests
     private const string RuleId = "FDA47-5205";
 
     [Theory]
+    [InlineData("/report.pdf", "https://base.invalid/docs/index.pdf")]
+    [InlineData("/review/a_b-1.pdf", "http://base.invalid:8080/sequence/")]
+    [InlineData("/", "https://base.invalid/docs/")]
+    public async Task RootPathUsesExplicitWebBase(string reference, string basis)
+    {
+        var result = await Run(await Fixture(Build(reference, catalog: "/URI << /Base (" + basis + ") >>")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal("Web", finding.Actual);
+        Assert.Equal(PdfExternalHyperlinkKind.Web, Assert.Single(facts.ExternalHyperlinks).Kind);
+        Assert.DoesNotContain("base.invalid", System.Text.Json.JsonSerializer.Serialize(finding));
+        Assert.DoesNotContain("base.invalid", System.Text.Json.JsonSerializer.Serialize(facts.ExternalHyperlinks));
+    }
+
+    [Theory]
     [InlineData("relative.pdf", "https://base.invalid/docs/")]
     [InlineData("../review.pdf", "https://base.invalid/docs/")]
     [InlineData("chapter/one.html", "http://base.invalid/")]
@@ -46,7 +66,14 @@ public sealed class FdaPdfExternalHyperlinkRuleTests
     [InlineData("relative.pdf", "/URI << /Base (https://base.invalid/?q=x) >>")]
     [InlineData("relative.pdf", "/URI << /Base (https://base.invalid/#part) >>")]
     [InlineData("relative.pdf", "/URI << /Base ( https://base.invalid/) >>")]
-    [InlineData("/root.pdf", "/URI << /Base (https://base.invalid/) >>")]
+    [InlineData("/root.pdf", "")]
+    [InlineData("/root.pdf", "/URI << /Base (file:///review/) >>")]
+    [InlineData("/root.pdf", "/URI << /Base (relative/) >>")]
+    [InlineData("/root.pdf", "/URI << /Base (https://user@base.invalid/) >>")]
+    [InlineData("///report.pdf", "/URI << /Base (https://base.invalid/) >>")]
+    [InlineData("/review%2Freport.pdf", "/URI << /Base (https://base.invalid/) >>")]
+    [InlineData("/report.pdf?q=x", "/URI << /Base (https://base.invalid/) >>")]
+    [InlineData("/report.pdf#part", "/URI << /Base (https://base.invalid/) >>")]
     [InlineData("//other.invalid/a", "/URI << /Base (https://base.invalid/) >>")]
     [InlineData("relative%2Epdf", "/URI << /Base (https://base.invalid/) >>")]
     [InlineData("relative.pdf#part", "/URI << /Base (https://base.invalid/) >>")]
@@ -72,6 +99,22 @@ public sealed class FdaPdfExternalHyperlinkRuleTests
     {
         var result = await Run(await Fixture(Build("relative.pdf", scenario, "/URI << /Base (https://base.invalid/) >>")));
         Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("wrong-page")]
+    [InlineData("hidden")]
+    [InlineData("conflict")]
+    [InlineData("next-action")]
+    [InlineData("is-map")]
+    public async Task RootPathRequiresQualifiedPageLink(string scenario)
+    {
+        var result = await Run(await Fixture(Build("/report.pdf", scenario, "/URI << /Base (https://base.invalid/) >>")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Empty(facts.ExternalHyperlinks);
         Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
     }
 
