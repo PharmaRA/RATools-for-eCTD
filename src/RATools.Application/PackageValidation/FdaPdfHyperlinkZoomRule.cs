@@ -83,7 +83,7 @@ internal static class FdaPdfHyperlinkZoomRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Only qualified current page-Link GoToR Fit/FitH/FitV/FitR/FitB/FitBH/FitBV and positive fixed XYZ zoom settings are covered under archived PDF 4.1. FitR requires four finite numeric coordinates and positive width/height; null or degenerate/reversed rectangles remain unknown. Null axis-fit coordinates retain position only; XYZ zero/null does not prove a violation. Internal/named destinations, other view modes/actions/file encodings, annotation variants, historical sources and earlier policy remain incomplete; no Pass is emitted.", _findings.ToArray());
+                "Qualified current page-Link GoToR and same-document GoTo actions with an explicit page-tree leaf can establish Fit/FitH/FitV/FitR/FitB/FitBH/FitBV or positive fixed XYZ zoom under archived PDF 4.1. FitR requires four finite numeric coordinates and positive width/height; null or degenerate/reversed rectangles remain unknown. Null axis-fit coordinates retain position only; XYZ zero/null does not prove a violation. Named destinations, other view modes/actions/file encodings, annotation variants, historical sources and earlier policy remain incomplete; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);

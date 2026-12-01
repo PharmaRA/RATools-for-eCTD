@@ -76,7 +76,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         var kind = ReadExternal(annotation, catalog);
                         if (kind is PdfExternalHyperlinkKind.Web or PdfExternalHyperlinkKind.Email)
                             external.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A/URI", pageIndex + 1, kind)));
-                        var zoom = ReadZoom(annotation);
+                        var zoom = ReadZoom(annotation, pageNumbers);
                         if (zoom is PdfHyperlinkZoomKind.FitPage or PdfHyperlinkZoomKind.FixedFactor or PdfHyperlinkZoomKind.FitWidth or PdfHyperlinkZoomKind.FitHeight or
                             PdfHyperlinkZoomKind.FitRectangle or PdfHyperlinkZoomKind.FitBoundingBox or PdfHyperlinkZoomKind.FitBoundingWidth or PdfHyperlinkZoomKind.FitBoundingHeight)
                             zooms.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A/D", pageIndex + 1, zoom)));
@@ -135,10 +135,21 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
         }
     }
 
-    private PdfHyperlinkZoomKind ReadZoom(DictionaryToken annotation)
+    private PdfHyperlinkZoomKind ReadZoom(DictionaryToken annotation, IReadOnlyDictionary<IndirectReference, int> pageNumbers)
     {
-        if (Resolve(Get(annotation, "A")) is not DictionaryToken action || Name(Get(action, "S")) != "GoToR" ||
-            Has(action, "Next") || Has(action, "Type") && Name(Get(action, "Type")) != "Action") return PdfHyperlinkZoomKind.Unknown;
+        if (Resolve(Get(annotation, "A")) is not DictionaryToken action) return PdfHyperlinkZoomKind.Unknown;
+        var subtype = Name(Get(action, "S"));
+        if (subtype is not ("GoToR" or "GoTo") || Has(action, "Next") ||
+            Has(action, "Type") && Name(Get(action, "Type")) != "Action") return PdfHyperlinkZoomKind.Unknown;
+        if (subtype == "GoTo")
+        {
+            // Tables 8.2 and 8.49: the first operand identifies a leaf in this document's page tree.
+            if (action.Data.Count != (Has(action, "Type") ? 3 : 2) ||
+                Resolve(Get(action, "D")) is not ArrayToken { Length: >= 2 } local ||
+                local.Data[0] is not IndirectReferenceToken target || !pageNumbers.ContainsKey(target.Data))
+                return PdfHyperlinkZoomKind.Unknown;
+            return ExplicitZoom(local);
+        }
         var rawFile = Resolve(Get(action, "F"));
         string? file;
         if (rawFile is DictionaryToken specification)
@@ -155,6 +166,11 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
         if (string.IsNullOrWhiteSpace(file) || file.Any(character => character is < ' ' or > '~') ||
             Resolve(Get(action, "D")) is not ArrayToken destination || destination.Length < 2 ||
             Resolve(destination.Data[0]) is not NumericToken { HasDecimalPlaces: false } page || page.Long < 0) return PdfHyperlinkZoomKind.Unknown;
+        return ExplicitZoom(destination);
+    }
+
+    private PdfHyperlinkZoomKind ExplicitZoom(ArrayToken destination)
+    {
         var mode = Name(destination.Data[1]);
         if (mode == "Fit" && destination.Length == 2) return PdfHyperlinkZoomKind.FitPage;
         if (mode == "FitB" && destination.Length == 2) return PdfHyperlinkZoomKind.FitBoundingBox;

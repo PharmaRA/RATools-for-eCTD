@@ -18,6 +18,50 @@ public sealed class FdaPdfHyperlinkZoomRuleTests
     private const string RuleId = "FDA47-5217";
 
     [Theory]
+    [InlineData("[3 0 R /Fit]", "", "FitPage")]
+    [InlineData("[3 0 R /FitH null]", "", "FitWidth")]
+    [InlineData("[3 0 R /FitV 10]", "", "FitHeight")]
+    [InlineData("[3 0 R /FitB]", "", "FitBoundingBox")]
+    [InlineData("[3 0 R /FitBH 0]", "", "FitBoundingWidth")]
+    [InlineData("[3 0 R /FitBV null]", "", "FitBoundingHeight")]
+    [InlineData("[3 0 R /FitR 0 0 10 20]", "", "FitRectangle")]
+    [InlineData("[3 0 R /XYZ null 0 1.25]", "/Type /Action", "FixedFactor")]
+    [InlineData("[3 0 R /XYZ null null null]", "", null)]
+    [InlineData("[3 0 R /XYZ null null 0]", "", null)]
+    [InlineData("[3 0 R /FitR 10 0 0 20]", "", null)]
+    [InlineData("[2 0 R /Fit]", "", null)]
+    [InlineData("[3 1 R /Fit]", "", null)]
+    [InlineData("[7 0 R /Fit]", "", null)]
+    [InlineData("[0 /Fit]", "", null)]
+    [InlineData("(Named)", "", null)]
+    [InlineData("[3 0 R /Fit]", "/F (other.pdf)", null)]
+    [InlineData("[3 0 R /Fit]", "/NewWindow true", null)]
+    [InlineData("[3 0 R /Fit]", "/Next << /S /GoTo /D [3 0 R /Fit] >>", null)]
+    [InlineData("[3 0 R /Fit]", "/Type /Bogus", null)]
+    public async Task LocalGoToZoomRequiresQualifiedDestinationPage(string destination, string extra, string? actual)
+    {
+        // Object 7 looks like a page but is not a child of the catalog's Pages node.
+        var pdf = PdfPigPackageInspectorTests.Build("/P 3 0 R /A << /S /GoTo /D " + destination + " " + extra + " >>",
+            "", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>");
+        var result = await Run(await Fixture(pdf));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Empty(facts.HyperlinkFiles);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(actual is null ? CheckStatus.NotEvaluated : CheckStatus.Fail, check.Status);
+        if (actual is null) { Assert.Empty(facts.NonInheritingHyperlinkZooms); Assert.Empty(check.Findings); }
+        else
+        {
+            Assert.Equal(1, Assert.Single(facts.NonInheritingHyperlinkZooms).PageNumber);
+            var finding = Assert.Single(check.Findings);
+            Assert.Equal("page[1]/annotation[1]/A/D", finding.Location.FieldPath);
+            Assert.Equal(actual, finding.Actual);
+        }
+    }
+
+    [Theory]
     [InlineData("[0 /Fit]", "FitPage")]
     [InlineData("[0 /XYZ null null 1.25]", "FixedFactor")]
     [InlineData("[0 /FitBH null]", "FitBoundingWidth")]
