@@ -7,7 +7,8 @@ namespace RATools.Infrastructure.PackageValidation;
 // Counts complete supported action executions, never outline sibling links.
 internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
     bool allowXyz = false, bool allowAxisFit = false, bool allowBoxFit = false, bool allowFileSpecification = false,
-    Func<IndirectReferenceToken, IToken?>? resolveFileString = null)
+    Func<IndirectReferenceToken, IToken?>? resolveFileString = null,
+    Func<IndirectReferenceToken, IToken?>? resolveFileType = null)
 {
     private readonly HashSet<IndirectReference> _activeReferences = [];
     private readonly HashSet<DictionaryToken> _activeDictionaries = new(ReferenceEqualityComparer.Instance);
@@ -51,8 +52,22 @@ internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> r
                     Tick();
                     if (key is not ("Type" or "F" or "UF" or "V")) return false;
                 }
-                if (Has(specification, "Type") && Get(specification, "Type") is not NameToken { Data: "Filespec" } ||
-                    Has(specification, "V") && Get(specification, "V") is not BooleanToken { Data: false }) return false;
+                if (Has(specification, "Type"))
+                {
+                    var type = Get(specification, "Type");
+                    if (type is IndirectReferenceToken typeReference)
+                    {
+                        // The file-string callback does not qualify a different field.
+                        if (resolveFileType is null) return false;
+                        Tick();
+                        try { type = resolveFileType(typeReference); }
+                        catch (Exception exception) when (exception is not (OperationCanceledException or PackageInputChangedException))
+                        { token.ThrowIfCancellationRequested(); throw; }
+                        token.ThrowIfCancellationRequested();
+                    }
+                    if (type is not NameToken { Data: "Filespec" }) return false;
+                }
+                if (Has(specification, "V") && Get(specification, "V") is not BooleanToken { Data: false }) return false;
                 var fileValue = Get(specification, "F");
                 if (fileValue is IndirectReferenceToken fileReference)
                 {

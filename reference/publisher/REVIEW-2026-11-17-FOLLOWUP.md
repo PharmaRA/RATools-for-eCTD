@@ -1,5 +1,13 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5103：书签动作链Filespec Type一跳名称（仍Partial，限定只读自审和最终回归通过）。** 5057已提交`0dfdb46`；5100–5102既有编码/历史/解析/命名页依赖保留。实际读取PDF Reference1.7第182–183页表3.41及第64页一般间接对象等价，Type为Filespec名称且无直接对象限制；来源SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`，记录`.artifacts/local-check/fda5103-indirect-filespec-type-source-20261201/README.md`。新增独立默认空resolveFileType，经书签调用方显式启用；原F字符串回调不授权Type。只读一次对象并要求精确NameToken Filespec，动作/书签/导航三层扣预算及取消门槛保留；页面调用方不启用此回调。
+
+red四项在真实解析/Processed/书签存在后预期Fail实际NE。candidate新增**53/53**，bookmark-files **107/107**、bookmark-other **168/168**、page-files **113/113**、page-other **165/165**、consumers **52/52**；五类**658/658、0失败/跳过**，658唯一ID，同一构建。覆盖链首/尾/数组/间接Next、Type与F独立组合、名称/类型/链拒绝、来源日期/Partial、完整书签/页面隔离、默认关闭/独立回调调用次数、工作/深度/链接预算、普通I/O/输入变化/取消及捕获额度。旧间接Type对照按新资格改为明确计数2，其余字段仍未知。完整动作/书签读取器、消费者、实际接入和本次差异限定只读自审通过，无子代理。下一项页面夹具长输出截断仅用于定位，未作为完整审阅证据。
+
+入口`./scripts/local-check/native-no-delete/run-package-regression.ps1`，PATH首项`.artifacts/tools/powershell-7.7.0`，QualifiedGuard=`remaining107-qualification-20261201-v1`。Evidence=`.artifacts/local-check/fda5103-indirect-filespec-type-{red,candidate,bookmark-files,bookmark-other,page-files,page-other,consumers}-20261201`，五个后续组BuildFrom=`candidate/build`；Filter见summary。两轮三项目Build均0，red test1、最终六组test0；构建26/26、测试5/5受保护，stopped=true/forcedTreeStop=true，不称自然退出。七交付输入SHA绑定；程序集`4f22b066dfbabdb1cbbbdc39ad560e39c0a7b24043ef1266a159eccdd502377b`、manifest`5d4445434b267f1acf8769b8842fda063782a44e5674aa12f57cff328e3a3459`。新增TRX`1ca478b702985fe84b9137dbfe9f3fb69258f7c7bdef1674e2ecc49e9a2e7447`；其余五组TRX均校验，摘要见各summary与备份。目录167条canonical SHA`fd6d64ec73d0c6d83a7eb4aaeb278ee611921696031077c5f88cc26d5dd909fc`通过；证据校验副本`backups/fda-resume-20261201/evidence/`，两轮bin/obj仅回收。PdfPig-v80/PDF-validator-v71、file-v148，库存67/56/24、待完整覆盖80不变。
+
+5105–5202其他URI/失效/平台路径/内部命名缩放/解析及目标页依赖保留。下一5203独立页面Filespec Type资格：先实际页树/批注身份红测，再启用独立回调，不能直接借书签资格宣称页面通过。
+
 **FDA5057：低位深RGB/CMYK逐行交错样本（仍Partial，限定只读自审和最终回归通过）。** 5045已提交`9ba70f2`。实际读取PDF Reference1.7第336/337/340页，确认分量逐样本交错、每行起始字节对齐及1/2/4位合法深度；来源SHA`4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`，记录`.artifacts/local-check/fda5057-packed-color-source-20261201/README.md`。在既有低位深Gray分支增加RGB=3/CMYK=4分量，精确长度为ceil(width*components*bits/8)*height，long运算及原宽高65535门槛保留。每个分量或整图一次补齐不等同逐行补齐；任意资源ColorSpace声明仍排除该分支，8位路径不变，不扩16位/滤镜/重映射/OCR。
 
 red六项均在真实解析、Processed且无可搜索文本前提后预期Fail实际NE。candidate新增**64/64**、existing **210/210**、consumers **52/52**，四类**326/326、0失败/跳过**，326唯一ID，同一构建。覆盖RGB/CMYK三个位深、整字节/跨字节行、少/多字节、逐分量/整图错误补齐、16位拒绝、单/多图及多页/数组、OCR/空白/语法/色彩资源/修饰字段、来源日期/Partial、捕获额度/取消/工作和精确1MiB内容预算。六条旧低位深彩色和一条4位CMYK范围断言随新增资格校正。完整读取器、消费者、夹具/差异、实际接入和版本同步限定只读自审通过，无子代理。

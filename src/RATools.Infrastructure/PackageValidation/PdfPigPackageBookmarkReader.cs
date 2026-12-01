@@ -7,7 +7,8 @@ namespace RATools.Infrastructure.PackageValidation;
 // Qualified outline identity is independent of generic navigation-link labels.
 // All structural links must agree before any candidate is published.
 internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
-    Func<IndirectReferenceToken, IToken?>? resolveFileString = null)
+    Func<IndirectReferenceToken, IToken?>? resolveFileString = null,
+    Func<IndirectReferenceToken, IToken?>? resolveFileType = null)
 {
     private readonly HashSet<IndirectReference> _seen = [];
     private readonly List<PdfBookmarkFileTarget> _targets = [];
@@ -70,7 +71,8 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
                 (!HasAny(item, "Count") || Get(item, "Count") is NumericToken { HasDecimalPlaces: false, Long: 0 }))
                 _inactive.Add(new($"outline[{_items}]"));
             if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true,
-                allowFileSpecification: true, resolveFileString: resolveFileString is null ? null : ResolveFileString).Read(item) is int count && count > 1)
+                allowFileSpecification: true, resolveFileString: resolveFileString is null ? null : ResolveFileString,
+                resolveFileType: resolveFileType is null ? null : ResolveFileType).Read(item) is int count && count > 1)
                 _actions.Add(new($"outline[{_items}]/A", count));
             if (!Children(item, current, depth + 1)) return false;
             var next = Get(item, "Next");
@@ -226,6 +228,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
 
     private void Tick() { token.ThrowIfCancellationRequested(); if (_work-- <= 0) throw new PdfInspectionLimitException("Bookmark evidence budget exceeded."); }
     private IToken? ResolveFileString(IndirectReferenceToken value) { Tick(); var resolved = resolveFileString!(value); token.ThrowIfCancellationRequested(); return resolved; }
+    private IToken? ResolveFileType(IndirectReferenceToken value) { Tick(); var resolved = resolveFileType!(value); token.ThrowIfCancellationRequested(); return resolved; }
     private IToken? Resolve(IToken? value) { Tick(); var resolved = resolve(value); token.ThrowIfCancellationRequested(); return resolved; }
     private string? Name(IToken? value) => (Resolve(value) as NameToken)?.Data;
     private static string? Text(IToken? value) => value switch { StringToken text => text.Data, HexToken text => text.Data, _ => null };
