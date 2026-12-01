@@ -77,7 +77,7 @@ internal static class FdaPdfInactiveHyperlinkRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Only qualified current page-Link annotations with explicitly absent action/destination/additional-action keys and absent or direct nonnegative integer StructParent are covered. Structure-tree validity is not established. Explicit nulls, unresolved or unsupported actions, other structure-index forms, annotation variants, other inactive semantics and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "Only qualified current page-Link annotations with explicitly absent action/destination/additional-action keys and absent or nonnegative integer StructParent are covered. The integer may be direct or returned by one independently enabled lookup; reference chains and other types remain unknown. Structure-tree validity is not established. Explicit nulls, unresolved or unsupported actions, other structure-index forms, annotation variants, other inactive semantics and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);

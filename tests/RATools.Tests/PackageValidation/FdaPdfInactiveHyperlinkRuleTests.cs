@@ -17,6 +17,161 @@ public sealed class FdaPdfInactiveHyperlinkRuleTests
     private const string RuleId = "FDA47-5210";
 
     [Theory]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(7, false)]
+    [InlineData(7, true)]
+    public async Task IndirectStructureIndexDoesNotActivateLink(int index, bool owner)
+    {
+        var pdf = PdfPigPackageInspectorTests.Build("/StructParent 7 0 R" + (owner ? " /P 3 0 R" : ""), "",
+            index.ToString(CultureInfo.InvariantCulture));
+        var result = await Run(await Fixture(pdf)); var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("NoActionOrDestination", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("-1")]
+    [InlineData("0.5")]
+    [InlineData("false")]
+    [InlineData("(0)")]
+    [InlineData("/Zero")]
+    [InlineData("[]")]
+    [InlineData("<< >>")]
+    [InlineData("8 0 R")]
+    [InlineData("7 0 R")]
+    public async Task IndirectStructureRejectsOtherTypesAndChains(string value)
+    {
+        var result = await Run(await Fixture(PdfPigPackageInspectorTests.Build("/StructParent 7 0 R", "", value, "0")));
+        Assert.Empty(Assert.Single(result.Documents).Facts!.InactiveHyperlinks);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("99 0 R")]
+    [InlineData("7 1 R")]
+    public async Task IndirectStructureMissingObjectOrGenerationDoesNotAuthorizeFailure(string reference)
+    {
+        var result = await Run(await Fixture(PdfPigPackageInspectorTests.Build("/StructParent " + reference, "", "0")));
+        Assert.Empty(Assert.Single(result.Documents).Facts!.InactiveHyperlinks);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("/A null")]
+    [InlineData("/Dest null")]
+    [InlineData("/AA << >>")]
+    [InlineData("/A << /S /Unknown >>")]
+    [InlineData("/A << /S /GoTo /D [3 0 R /Fit] >>")]
+    [InlineData("/Dest [3 0 R /Fit]")]
+    [InlineData("/F 2")]
+    [InlineData("/P 2 0 R")]
+    [InlineData("/AP << >>")]
+    [InlineData("/OC << >>")]
+    [InlineData("/QuadPoints []")]
+    public async Task IndirectStructureDoesNotBypassActivationOrAnnotationGates(string properties)
+    {
+        var result = await Run(await Fixture(PdfPigPackageInspectorTests.Build("/StructParent 7 0 R " + properties, "", "0")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        Assert.Empty(facts.InactiveHyperlinks);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("qualified", 1)]
+    [InlineData("disabled", 0)]
+    [InlineData("file-only", 0)]
+    [InlineData("duplicate", 0)]
+    [InlineData("unknown-pages", 0)]
+    [InlineData("budget", 0)]
+    [InlineData("io", 0)]
+    [InlineData("chain", 0)]
+    [InlineData("io-independent", 1)]
+    [InlineData("io-independent-first", 1)]
+    public void IndirectStructureReaderKeepsIndependentIdentityAndKnownLinks(string scenario, int expected)
+    {
+        var (reader, page, numbers) = IndirectStructureReader(scenario, CancellationToken.None);
+        _ = reader.Read([page], numbers, scenario == "unknown-pages" ? null : 1);
+        Assert.Equal(expected, reader.InactiveHyperlinks.Count);
+    }
+
+    [Theory]
+    [InlineData("cancel-integer")]
+    [InlineData("cancel-null")]
+    [InlineData("cancel-io")]
+    [InlineData("changed")]
+    public void IndirectStructureReaderPreservesCallbackInterruption(string scenario)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var (reader, page, numbers) = IndirectStructureReader(scenario, cancellation.Token, cancellation);
+        if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read([page], numbers, 1));
+        else Assert.ThrowsAny<OperationCanceledException>(() => reader.Read([page], numbers, 1));
+        Assert.Empty(reader.InactiveHyperlinks);
+    }
+
+    private static (PdfPigPackageHyperlinkReader Reader, DictionaryToken Page, Dictionary<IndirectReference, int> Numbers)
+        IndirectStructureReader(string scenario, CancellationToken token, CancellationTokenSource? cancellation = null)
+    {
+        static DictionaryToken Dictionary(params (string Key, IToken Value)[] pairs) => new(pairs.ToDictionary(pair => NameToken.Create(pair.Key), pair => pair.Value));
+        var reference = new IndirectReferenceToken(new(6, 0)); var other = new IndirectReferenceToken(new(8, 0));
+        var index = new IndirectReferenceToken(new(7, 0));
+        var rectangle = new ArrayToken([new NumericToken(0), new NumericToken(0), new NumericToken(100), new NumericToken(100)]);
+        var annotation = Dictionary(("Subtype", NameToken.Create("Link")), ("Rect", rectangle), ("StructParent", index));
+        var independent = Dictionary(("Subtype", NameToken.Create("Link")), ("Rect", rectangle));
+        var page = Dictionary(("Annots", new ArrayToken(scenario == "duplicate" ? [reference, reference] :
+            scenario == "io-independent" ? [reference, other] : scenario == "io-independent-first" ? [other, reference] : [reference])));
+        IToken? Resolve(IToken? value) => value is not IndirectReferenceToken r ? value : r.Data == reference.Data ? annotation : r.Data == other.Data ? independent : new NumericToken(0);
+        IToken? Once(IndirectReferenceToken value)
+        {
+            Assert.Equal(index.Data, value.Data);
+            if (scenario.StartsWith("cancel-", StringComparison.Ordinal)) cancellation!.Cancel();
+            return scenario switch { "io" or "io-independent" or "io-independent-first" or "cancel-io" => throw new IOException("Synthetic structure read failure"),
+                "changed" => throw new PackageInputChangedException("Synthetic input change"), "cancel-null" => null,
+                "chain" => new IndirectReferenceToken(new(9, 0)), _ => new NumericToken(0) };
+        }
+        return (new PdfPigPackageHyperlinkReader(Resolve, new() { MaxPdfObjects = scenario == "budget" ? 1 : 500 }, token,
+            resolveFileString: scenario == "file-only" ? Once : null,
+            resolveStructureIndex: scenario is "disabled" or "file-only" ? null : Once), page, new() { [new(3, 0)] = 1 });
+    }
+
+    [Theory]
+    [InlineData("2013-04-29", false, CheckStatus.NotApplicable)]
+    [InlineData("2013-04-30", false, CheckStatus.Fail)]
+    [InlineData(null, false, CheckStatus.NotEvaluated)]
+    [InlineData("2026-12-01", true, CheckStatus.NotEvaluated)]
+    public async Task IndirectStructureKeepsSourceDateAndPartialReport(string? date, bool missingSource, CheckStatus expected)
+    {
+        var fixture = await Fixture(PdfPigPackageInspectorTests.Build("/StructParent 7 0 R", "", "0"), date, missingSource: missingSource);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage, item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task IndirectStructureKeepsCaptureAllowanceAndCancelledProgress(int remaining)
+    {
+        var fixture = await Fixture(PdfPigPackageInspectorTests.Build("/StructParent 7 0 R", "", "0"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfInactiveHyperlinkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, remaining);
+        Assert.Equal(remaining == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status); Assert.Equal(remaining, run.FindingCount);
+        var unbound = new FdaPdfInactiveHyperlinkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        unbound.Observe(document with { CapturedSha256 = new string('0', 64) }, 1);
+        Assert.Equal(CheckStatus.NotEvaluated, unbound.Finish(false)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfInactiveHyperlinkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1)); Assert.Equal(CheckStatus.Fail, retained!.Status);
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(7)]
     public async Task StructureParentIndexDoesNotActivateAnOtherwiseInactiveLink(int index)
@@ -37,10 +192,10 @@ public sealed class FdaPdfInactiveHyperlinkRuleTests
     [InlineData("/Zero")]
     [InlineData("[]")]
     [InlineData("<< >>")]
-    [InlineData("7 0 R")]
+    [InlineData("8 0 R")]
     public async Task UnsupportedStructureIndexCannotQualifyInactivity(string value)
     {
-        var pdf = PdfPigPackageInspectorTests.Build("/StructParent " + value, "", "0");
+        var pdf = PdfPigPackageInspectorTests.Build("/StructParent " + value, "", "0", "null");
         var result = await Run(await Fixture(pdf));
         var facts = Assert.Single(result.Documents).Facts!;
         Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
