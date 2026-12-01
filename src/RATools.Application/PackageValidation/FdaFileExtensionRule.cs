@@ -11,6 +11,19 @@ internal static class FdaFileExtensionRule
     internal static IEnumerable<RuleCheckResult> Inspect(ICapturedPackageInput target, PackageLifecycleInspection lifecycle,
         PackageStandardsContext context, int remaining, CancellationToken cancellationToken)
     {
+        foreach (var check in InspectIch(target, lifecycle, context, remaining, cancellationToken))
+        {
+            var regional = FdaRegionalFileExtensionRule.FindFailures(target, lifecycle, context, FormatSource,
+                Math.Max(0, remaining - check.Findings.Count), cancellationToken);
+            yield return regional.Count == 0 ? check : new(RuleId, CheckStatus.Fail,
+                check.Reason + " Independently qualified regional M1 leaves also contain formats explicitly excluded from M1; other regional formats and uses remain unqualified.",
+                check.Findings.Concat(regional));
+        }
+    }
+
+    private static IEnumerable<RuleCheckResult> InspectIch(ICapturedPackageInput target, PackageLifecycleInspection lifecycle,
+        PackageStandardsContext context, int remaining, CancellationToken cancellationToken)
+    {
         var rule = context.Catalog.ForProfile(lifecycle.ProfileSnapshotId).SingleOrDefault(item => item.InternalRuleId == RuleId);
         if (rule is null) yield break;
         cancellationToken.ThrowIfCancellationRequested();
