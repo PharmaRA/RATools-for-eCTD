@@ -62,7 +62,7 @@ internal static class FdaPdfInactiveHyperlinkRule
                 _token.ThrowIfCancellationRequested(); if (_work-- <= 0 || remaining <= 0) return;
                 if (string.IsNullOrWhiteSpace(link.ObjectPath) || paths[link.ObjectPath] != 1 || link.PageNumber < 1 || link.PageNumber > facts.QualifiedPageCount) continue;
                 _findings.Add(new(RuleId, CheckStatus.Fail, _rule.Severity, RuleId,
-                    "A qualified page hyperlink has explicitly absent action, destination and additional-action keys; a structure-parent index does not supply activation.",
+                    "A qualified page hyperlink has no action, destination or additional action. Its activation entries are absent or have verified direct null values.",
                     new(_input.Packages.Target.Manifest.SequenceNumber, document.LogicalPath, FieldPath: link.ObjectPath,
                         Files: [new(_input.Packages.Target.SourceId, document.LogicalPath)]), "Active hyperlink", "NoActionOrDestination",
                     "Corrective action may be necessary and you will be contacted if it is necessary. Ensure that documents in future submissions do not have inactive hyperlinks."));
@@ -77,7 +77,7 @@ internal static class FdaPdfInactiveHyperlinkRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Only qualified current page-Link annotations with explicitly absent action/destination/additional-action keys and absent or nonnegative integer StructParent are covered. The integer may be direct or returned by one independently enabled lookup; reference chains and other types remain unknown. Structure-tree validity is not established. Explicit nulls, unresolved or unsupported actions, other structure-index forms, annotation variants, other inactive semantics and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "Qualified current page-Link annotations have absent activation keys or verified direct null entries and an absent or qualified nonnegative integer StructParent. Direct null evidence requires a complete, unique-key annotation dictionary at its verified file offset. Other activation values, unsupported structures and historical source PDFs remain unqualified.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);

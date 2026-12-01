@@ -8,7 +8,8 @@ namespace RATools.Infrastructure.PackageValidation;
 internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
     Func<IndirectReferenceToken, IToken?>? resolveFileString = null,
     Func<IndirectReferenceToken, IToken?>? resolveStructureIndex = null,
-    Func<IndirectReferenceToken, IToken?>? resolveFileType = null)
+    Func<IndirectReferenceToken, IToken?>? resolveFileType = null,
+    Func<IndirectReferenceToken, bool>? confirmNullActivation = null)
 {
     private int _work = limits.MaxPdfObjects;
     internal IReadOnlyList<PdfHyperlinkActionCount> MultipleActions { get; private set; } = [];
@@ -48,7 +49,11 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                     {
                         if (Resolve(reference) is not DictionaryToken annotation || Name(Get(annotation, "Subtype")) != "Link" ||
                             Has(annotation, "Type") && Name(Get(annotation, "Type")) != "Annot" ||
-                            HasAny(annotation, "Dest", "AA", "QuadPoints", "OC", "AP")) continue;
+                            HasAny(annotation, "QuadPoints", "OC", "AP")) continue;
+                        var hasDestinationOrAdditionalAction = HasAny(annotation, "Dest", "AA");
+                        var canCheckNull = confirmNullActivation is not null && Get(annotation, "A") is null or NullToken &&
+                            Get(annotation, "Dest") is null or NullToken && Get(annotation, "AA") is null or NullToken;
+                        if (hasDestinationOrAdditionalAction && !canCheckNull) continue;
                         if (Get(annotation, "F") is { } flags && Resolve(flags) is not NumericToken { HasDecimalPlaces: false, Long: 0 }) continue;
                         if (Get(annotation, "P") is { } owner &&
                             (owner is not IndirectReferenceToken ownerReference || !pageNumbers.TryGetValue(ownerReference.Data, out var number) || number != pageIndex + 1)) continue;
@@ -60,10 +65,10 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                             coordinates[coordinate] = value.Double;
                         }
                         if (!valid || coordinates[2] <= coordinates[0] || coordinates[3] <= coordinates[1]) continue;
-                        // Raw key absence is distinct from explicit null or an unresolved value.
-                        // StructParent is a structure-tree index, not an activation action (PDF 1.7 Tables 8.15/8.24).
-                        if (!HasAny(annotation, "A", "Dest", "AA") && QualifiedStructureIndex(annotation))
+                        var absent = !hasDestinationOrAdditionalAction && !Has(annotation, "A");
+                        if ((absent || canCheckNull && confirmNullActivation!(reference)) && QualifiedStructureIndex(annotation))
                             inactive.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]", pageIndex + 1)));
+                        if (hasDestinationOrAdditionalAction) continue;
                         if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true,
                             allowFileSpecification: true, resolveFileString: resolveFileString is null ? null : ResolveFileString,
                             resolveFileType: resolveFileType is null ? null : ResolveFileType).Read(annotation) is int count && count > 1)

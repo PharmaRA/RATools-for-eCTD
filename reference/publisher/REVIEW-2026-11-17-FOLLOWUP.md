@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**FDA5210：页面链接中可核实的直接 null。** 上一项 FDA5205 已提交 `e39e848`。PDF Reference 1.7 第59、63页规定，字典中的 null 等同缺项，重复键的值不确定。页面批注的 A、Dest、AA 均缺少或直接为 null 时，读取器结合批注身份、页归属、StructParent 和原始对象证据判定链接失效。对含 null 的批注逐个核对物理对象号、代次、完整 endobj、顶层键唯一性及解析值。每对象最多读取4096字节，每文档累计最多1 MiB，同时扣减导航工作额度。压缩对象、重复键、窗口不足及未解析激活引用保留未知。
+
+七个真实PDF对照中，红测四项直接null漏报（预期 Fail、实际 NotEvaluated），三项重复键或有效目标对照通过。首次候选构建因 CA1068 退出1，调整取消令牌参数位置后候选7/7通过。最终规则组156/156，书签、页面与直接消费者252/252，共408个唯一ID，零失败、零跳过，构建与最终测试均退出0。两组程序集SHA `df142ef240e2aff2f818202032118c8ac969bb086fec357a09ab727c14c5dfcb`，源码清单SHA `76c8347432b1a72b392a1fe3a56521be692f170ee229a5b40b22ab26e7aa9abd`，八个交付输入逐一匹配。只读自审涵盖读取边界、游标还原、终态异常和共享页面读取器接入。
+
+本机入口 `scripts/local-check/native-no-delete/run-package-regression.ps1`。资格 `remaining107-qualification-20261201-v1`，运行记录 `.artifacts/local-check/fda5210-null-activation-{red,candidate,candidate2,final,consumers}-20261202/`，各摘要载有实际筛选式。归档副本经 SHA 校验，四个自有构建的 bin/obj 已回收。目录167条，canonical SHA `48956191b88f4d7762e27bf1a822f353eafd39a599a95db241e127feb3e63638`。PdfPig-v83、PDF-validator-v74、file-v148。仍 Partial，库存67/56/24。下一项按序核对5215和5217。
+
 **FDA5205：显式网页 Base 下的单斜杠根路径。** 5203 已提交 `e80b1a5`。PDF Reference 1.7 第662–663页表8.56/8.57规定 URI 动作由 Catalog Base 解析，RFC 2396 附录 C.1 给出 `/g` 继承网页来源的例子。页面读取器先识别前导斜杠，再按显式 HTTP(S) Base 解析简单 ASCII 根路径。三个真实 PDF 均在解析成功、Processed 和完整页数前提后复现预期 Fail、实际 NotEvaluated。修复后，HTTPS、带端口的 HTTP 和站点根 `/` 均报告 Web。双斜杠、无合格 Base、编码路径、查询和片段保持未知。完整页身份和隐私断言通过只读自审。
 
 本机入口 `scripts/local-check/native-no-delete/run-package-regression.ps1`，资格 `remaining107-qualification-20261201-v1`。证据在 `.artifacts/local-check/fda5205-root-path-{red,candidate,consumers}-20261202/`。红测构建退出0、测试退出1，日志为 `Expected: Fail / Actual: NotEvaluated`。最终页面106/106、书签及消费者146/146，合计252个唯一用例全部通过，构建和测试退出0。两组共用程序集 `8ec25d3afe7bd9d60b896440472af03344454b3268832608530b877b4fc01380` 和源码清单 `bc4055e56d12fb70953d85407bbf7ba5e9c96151283d52f329bd2b0a3f09597b`，七个实现、测试和目录输入均已绑定。两份最终TRX摘要依次为 `14826ace4422076a4aa540bc6f595921a2a646d843b77daa82eaba1ed49bb9d5` 和 `4d3e0c7dd90dfd57c7fe437d4a860f97d6857df4c3ee91f73c473cc49c764261`。目录167条，canonical SHA `7cad853e8424ccae6a228e81c6bcff78159957ffb7380e13ce9e0da2a194f187`。证据已校验归档，两轮构建产物已移入回收站。PdfPig-v82、PDF-validator-v73、file-v148。仍 Partial，下一项 5210。

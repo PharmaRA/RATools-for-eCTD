@@ -17,6 +17,64 @@ public sealed class FdaPdfInactiveHyperlinkRuleTests
     private const string RuleId = "FDA47-5210";
 
     [Theory]
+    [InlineData("/A null", CheckStatus.Fail)]
+    [InlineData("/Dest null", CheckStatus.Fail)]
+    [InlineData("/AA null", CheckStatus.Fail)]
+    [InlineData("/A null /Dest null /AA null", CheckStatus.Fail)]
+    [InlineData("/A null /Dest [3 0 R /Fit]", CheckStatus.NotEvaluated)]
+    [InlineData("/A << /S /GoTo /D [3 0 R /Fit] >> /A null", CheckStatus.NotEvaluated)]
+    [InlineData("/A null /A << /S /GoTo /D [3 0 R /Fit] >>", CheckStatus.NotEvaluated)]
+    public async Task DirectNullActivationRequiresUnambiguousEntries(string entries, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(PdfPigPackageInspectorTests.Build(entries)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.Equal(1, facts.QualifiedPageCount);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(expected, check.Status);
+        if (expected == CheckStatus.Fail) Assert.Equal("NoActionOrDestination", Assert.Single(check.Findings).Actual);
+        else Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("6 0 obj << /A null >> endobj\n", 0, true)]
+    [InlineData("6 1 obj << /A null >> endobj\n", 0, false)]
+    [InlineData("7 0 obj << /A null >> endobj\n", 0, false)]
+    [InlineData("6 0 obj << /A null >> endobj\n", 1, false)]
+    [InlineData("6 0 obj << /A null >> endobj", 0, false)]
+    [InlineData("6 0 obj << /A null /#41 null >> endobj\n", 0, false)]
+    [InlineData("6 0 obj << /A 8 0 R >> endobj\n", 0, false)]
+    [InlineData("6 0 obj << /A (null) >> endobj\n", 0, false)]
+    [InlineData("6 0 obj << /A null /F 2 >> endobj\n", 0, false)]
+    public void DirectNullRequiresMatchingRawObject(string raw, int offset, bool expected)
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(raw));
+        stream.Position = 3;
+        var reference = new IndirectReference(6, 0);
+        var dictionary = new DictionaryToken(new Dictionary<NameToken, IToken> { [NameToken.Create("A")] = NullToken.Instance });
+        var source = new ObjectToken(XrefLocation.File(offset), reference, dictionary);
+        var reader = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.Equal(expected, reader.Check(reference, source));
+        Assert.Equal(3, stream.Position);
+    }
+
+    [Theory]
+    [InlineData(4095, true)]
+    [InlineData(4096, false)]
+    public void DirectNullNeedsCompleteEndMarkerInWindow(int delimiterOffset, bool expected)
+    {
+        const string prefix = "6 0 obj << /AA null >>";
+        var raw = prefix.PadRight(delimiterOffset - "endobj".Length) + "endobj\n";
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(raw));
+        var reference = new IndirectReference(6, 0);
+        var dictionary = new DictionaryToken(new Dictionary<NameToken, IToken> { [NameToken.Create("AA")] = NullToken.Instance });
+        var source = new ObjectToken(XrefLocation.File(0), reference, dictionary);
+        var reader = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.Equal(expected, reader.Check(reference, source));
+    }
+
+    [Theory]
     [InlineData(0, false)]
     [InlineData(0, true)]
     [InlineData(7, false)]
@@ -78,8 +136,9 @@ public sealed class FdaPdfInactiveHyperlinkRuleTests
         var result = await Run(await Fixture(PdfPigPackageInspectorTests.Build("/StructParent 7 0 R " + properties, "", "0")));
         var facts = Assert.Single(result.Documents).Facts!;
         Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
-        Assert.Empty(facts.InactiveHyperlinks);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        var inactive = properties is "/A null" or "/Dest null";
+        Assert.Equal(inactive ? 1 : 0, facts.InactiveHyperlinks.Count);
+        Assert.Equal(inactive ? CheckStatus.Fail : CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
     }
 
     [Theory]
@@ -218,16 +277,17 @@ public sealed class FdaPdfInactiveHyperlinkRuleTests
         var result = await Run(await Fixture(PdfPigPackageInspectorTests.Build("/StructParent 0 " + properties)));
         var facts = Assert.Single(result.Documents).Facts!;
         Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
-        Assert.Empty(facts.InactiveHyperlinks);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        var inactive = properties is "/A null" or "/Dest null";
+        Assert.Equal(inactive ? 1 : 0, facts.InactiveHyperlinks.Count);
+        Assert.Equal(inactive ? CheckStatus.Fail : CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
     }
 
     [Theory]
     [InlineData("inactive", CheckStatus.Fail)]
     [InlineData("dest", CheckStatus.NotEvaluated)]
     [InlineData("action", CheckStatus.NotEvaluated)]
-    [InlineData("null-action", CheckStatus.NotEvaluated)]
-    [InlineData("null-dest", CheckStatus.NotEvaluated)]
+    [InlineData("null-action", CheckStatus.Fail)]
+    [InlineData("null-dest", CheckStatus.Fail)]
     [InlineData("unresolved", CheckStatus.NotEvaluated)]
     [InlineData("unknown-action", CheckStatus.NotEvaluated)]
     [InlineData("aa", CheckStatus.NotEvaluated)]
@@ -237,7 +297,7 @@ public sealed class FdaPdfInactiveHyperlinkRuleTests
     [InlineData("appearance", CheckStatus.NotEvaluated)]
     [InlineData("bookmark", CheckStatus.NotEvaluated)]
     [InlineData("open-action", CheckStatus.NotEvaluated)]
-    public async Task InactiveLinkRequiresExplicitAbsenceNotUnresolvedAction(string scenario, CheckStatus expected)
+    public async Task InactiveLinkRequiresQualifiedActivationEvidence(string scenario, CheckStatus expected)
     {
         var result = await Run(await Fixture(Build(scenario)));
         var error = Assert.Single(result.Documents).Facts!.Basics.ParseError;
