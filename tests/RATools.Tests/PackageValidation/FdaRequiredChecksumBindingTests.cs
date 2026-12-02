@@ -28,6 +28,26 @@ public sealed class FdaRequiredChecksumBindingTests
     });
 
     [Theory]
+    [InlineData("owner-duplicate-element", false)]
+    [InlineData("owner-missing-element", false)]
+    [InlineData("owner-duplicate-leaf", false)]
+    [InlineData("owner-nonleaf", false)]
+    [InlineData("owner-namespace", false)]
+    [InlineData("owner-parent", false)]
+    [InlineData("owner-budget-short", false)]
+    [InlineData("independent-owner-conflict", true)]
+    public async Task ChecksumLeavesNeedOneMatchingOwner(string scenario, bool independent)
+    {
+        var fixture = await Fixture(scenario, fullCatalog: true);
+        var checks = FdaLeafChecksumAttributeRules.Inspect(fixture.Input, fixture.Lifecycle, fixture.Context, 10, CancellationToken.None).ToArray();
+        Assert.Equal(3, checks.Length);
+        var check = Assert.Single(checks, item => item.RuleId == "FDA47-1425");
+        Assert.Equal(independent ? CheckStatus.Fail : CheckStatus.NotEvaluated, check.Status);
+        if (independent) Assert.Equal("independent", Assert.Single(check.Findings).Location.LeafId);
+        else Assert.Empty(check.Findings);
+    }
+
+    [Theory]
     [InlineData("valid", CheckStatus.Fail)]
     [InlineData("operation-no-raw", CheckStatus.NotEvaluated)]
     [InlineData("operation-normalized", CheckStatus.NotEvaluated)]
@@ -149,6 +169,7 @@ public sealed class FdaRequiredChecksumBindingTests
         var context = await (fullCatalog ? FullContext.Value : Context.Value);
         var input = new Input();
         if (scenario is "work-short" or "work-exact") input.Limits = new() { MaxXmlNodes = scenario == "work-short" ? 1 : 2 };
+        if (scenario == "owner-budget-short") input.Limits = new() { MaxXmlNodes = 1 };
         const string path = "0001/index.xml";
         var location = new ValidationLocation("0001", path, LeafId: "content", NodePath: "/root/leaf");
         var independent = scenario.StartsWith("independent-", StringComparison.Ordinal);
@@ -162,12 +183,16 @@ public sealed class FdaRequiredChecksumBindingTests
             IsDefault = scenario == "operation-duplicate-default", Value = scenario == "operation-duplicate-conflict" ? "delete" : value });
         if (scenario is "operation-other-namespace" or "work-short" or "work-exact")
             attributes.Add(operation with { Name = "other:operation", NamespaceUri = "urn:other" });
-        var element = new ParsedXmlElement("/root/leaf", "/root", "leaf", "leaf", "",
+        var element = new ParsedXmlElement("/root/leaf", "/root", "leaf", scenario == "owner-nonleaf" ? "other" : "leaf", scenario == "owner-namespace" ? "urn:other" : "",
             attributes, [], "", location);
         var leaf = new ParsedPackageLeaf(element.NodePath, element.ParentPath, "content", null, "Content", scenario == "operation-derived" ? "delete" : value, null,
             "content.pdf", null, null, null, null, true, false, location);
         var elements = new List<ParsedXmlElement> { element };
         var leaves = new List<ParsedPackageLeaf> { leaf };
+        if (scenario == "owner-parent") leaves[0] = leaf with { ParentNodePath = "/different" };
+        if (scenario is "owner-duplicate-element" or "independent-owner-conflict") elements.Add(element);
+        if (scenario == "owner-missing-element") elements.Clear();
+        if (scenario == "owner-duplicate-leaf") leaves.Add(leaf);
         if (independent)
         {
             var knownLocation = location with { NodePath = "/root/known", LeafId = "independent" };

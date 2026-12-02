@@ -1,5 +1,20 @@
 # 2026-11-17 审阅后续执行账本
 
+**第267条：1314起逐条关闭条件及1425叶归属。**
+
+|规则|尚缺什么才能关闭；本轮决定|
+|---|---|
+|1314|ICH Q&A v1.33 第51项允许其他地区认可的 DTD、样式和辅助文件，列举示例而非穷尽清单。未获得可按版本确认的地区文件身份及用途；不将未知文件一律报多余。|
+|1344|FDA 4.7 第16页没有列出骨架/STF 以外哪些 XML 属于本项；其他输入还需原始显式属性证据。原有默认值和规范化检查不重做。|
+|1357|STF 2.6.1 第6页对重复剂量研究的 duration 明写 “if applicable”；仍需研究适用性事实及剩余地区/章节的要求，不能从模块号推导必填。|
+|1362|FDA 第17页以重复 type-of-control 举例；STF 第12页的正式更正示例同时列 mouse 和 dog。还缺 FDA 对多物种、其他类别和地区组合的明确重复口径；当前实现仍会标记同名不同种，保留这一潜在误报，未擅自改判。|
+|1368|证明多余需要完整的允许章节与地区属性集合；规范示例不是完整的 duration 禁用表，其他区域/业务属性仍未完成资格验证。|
+|1425|1391明确管 index-md5 的格式，未证明所有“缺值”情形都归1425或都不归1425。其他 XML 范围仍保留依赖。本轮仅修复能用冻结输入复现的叶归属缺陷。|
+
+1425 在完整有界的元素/叶路径索引形成后再取唯一匹配的 leaf，核对命名空间与父节点。同路径所有者或叶重复、所有者缺失时该叶未知；独立叶仍可发布。该门槛供1408/1425/1426共用，不改三条的业务判据。红测4项全部失败（两次重复键异常、一次缺键异常、一次预期 NotEvaluated 实际 Fail）。首次候选编译退出1，CS1061，纠正为记录已有的 ParentNodePath。修正后同一程序集主组97/97、消费者70/70，167个唯一ID全部通过，无跳过。限定只读自审核对索引预算、取消、歧义隔离和独立叶；未使用子代理。
+
+本机 `scripts/local-check/native-no-delete/run-package-regression.ps1`，证据 `.artifacts/local-check/fda1425-owner-{red,final,final2,consumers}-20261202/`，具体筛选式和退出码见各 `summary.json`；`final` 是编译失败记录，不计入最终回归。程序集 `2670bf1a01364d2c1615f60294713c5c94309acdc21d3632aa29e5ddf03b8b7d`，源码清单 `8c8cfba89d1a6eef4bf70b413ec6fe4ededb31cd78d2078fa5a4de1172bd783f`，五个交付输入已绑定。目录合同167条通过；归档已比对SHA，自有构建已移入回收站。完整关闭0、局部修复1、剩余80。
+
 **FDA1255：区域 M1 内的 CSV、ZIP。** FDA 格式规范 9.3 第5页给出 CSV 的位置为 M5.3.3.5，ZIP 的两类允许位置均在 M5（aECG 为 M5.3，R 包为 M5）。已核实区域 M1 的活动叶引用这两类文件时可以确定位置不符。依据是骨架中的章节，而非文件夹名；不据此判定文件在 M5 中一定合规。已有 DTD、捕获、原始属性、STF 冲突与发现额度门槛未改。此前 FDA1238 已复读 2026 年 10 月 Study Data Technical Conformance Guide 第20页 §3.1.2：超过5 GB的数据集应拆分，不能由此推出一般文件400 MB的精确字节制；边界仍保留未知。
 
 四个真实区域 XML 红测均通过 DTD 和叶身份前提后 `Expected: Fail / Actual: Pass`（构建0、测试1）。修复后区域77/77、ICH格式与交付消费者117/117；同一程序集194个不同用例全过，零跳过，最终构建和测试退出0。只读自审核对大小写、节点扩展、物理 M5 文件夹不能改写 M1 身份，以及其他未获资格格式不授予许可。使用 `scripts/local-check/native-no-delete/run-package-regression.ps1`，资格 `remaining107-qualification-20261201-v1`；`.artifacts/local-check/fda1255-m1-csv-zip-{red,regional,consumers}-20261202/summary.json` 记载筛选式。进程树按保护器回执停止；程序集 `cf9818ab4c48931a3032cdcf0e9607f78076661b8cbc58e65ffbf5eef5189ded`，源码清单 `1d609bd3629d459fa2cae6d88cdd2a7c9d14b296b9a508d88e38aa95739a0a9e`，五个交付输入匹配。目录合同167条，canonical SHA `12cacb1e3eef46c2342a57eb7d4e7ebd74c906517b6375012c41a6ec0fe0a5d0`。证据已归档并校验，两轮构建 bin/obj 已回收。file-v150、PDF-validator-v76、PdfPig-v84；仍 Partial。

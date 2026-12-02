@@ -55,15 +55,33 @@ internal static class FdaLeafChecksumAttributeRules
                 xml.Checks.SelectMany(check => check.Findings).Any(finding => finding.Code == "INVALID_REGIONAL_BACKBONE_REFERENCE");
             var findings = new List<ValidationFinding>();
             var operationWork = target.Limits.MaxXmlNodes;
+            var ownerWork = target.Limits.MaxXmlNodes;
             foreach (var document in xml?.Backbones ?? [])
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!document.ReadComplete || document.Kind is not (BackboneKind.Ich or BackboneKind.UsRegional)) { incomplete = true; continue; }
-                var elements = document.Elements.ToDictionary(item => item.NodePath, StringComparer.Ordinal);
+                // Finish both indexes before publishing: a later duplicate can disqualify an earlier leaf.
+                if ((long)document.Elements.Count + document.Leaves.Count > ownerWork) { incomplete = true; continue; }
+                ownerWork -= document.Elements.Count + document.Leaves.Count;
+                var elements = new Dictionary<string, ParsedXmlElement>(StringComparer.Ordinal);
+                var ambiguous = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var element in document.Elements)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!elements.TryAdd(element.NodePath, element)) ambiguous.Add(element.NodePath);
+                }
+                var leafPaths = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var leaf in document.Leaves)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var element = elements[leaf.NodePath];
+                    if (!leafPaths.Add(leaf.NodePath)) ambiguous.Add(leaf.NodePath);
+                }
+                foreach (var leaf in document.Leaves)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (ambiguous.Contains(leaf.NodePath) || !elements.TryGetValue(leaf.NodePath, out var element) ||
+                        element.LocalName != "leaf" || element.NamespaceUri.Length != 0 || element.ParentPath != leaf.ParentNodePath)
+                    { incomplete = true; continue; }
                     var typeRule = rule.InternalRuleId == TypeRuleId;
                     var field = typeRule ? "checksum-type" : "checksum";
                     var attribute = element.Attributes.GetValueOrDefault(field);
