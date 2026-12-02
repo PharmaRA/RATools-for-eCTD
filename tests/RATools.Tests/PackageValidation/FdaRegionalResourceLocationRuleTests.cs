@@ -16,6 +16,22 @@ public sealed class FdaRegionalResourceLocationRuleTests
     private const string OfficialStyle = "https://www.accessdata.fda.gov/static/eCTD/us-regional.xsl";
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SingleSlashFileUriInCapturedStylesheet(bool tailDamage)
+    {
+        const string value = "file:/resources/us-regional.xsl";
+        var fixture = await Fixture(tailDamage ? "short-file-tail" : "short-file");
+        var regional = Assert.Single(fixture.Xml.Backbones, d => d.Kind == BackboneKind.UsRegional);
+        Assert.Equal(!tailDamage, regional.ReadComplete);
+        Assert.Contains(tailDamage ? regional.PartialProcessingInstructions : regional.ProcessingInstructions,
+            pi => pi.Data.Contains(value, StringComparison.Ordinal));
+        var check = Direct(fixture)!;
+        var finding = Assert.Single(check.Findings, f => f.Location.FieldPath == "xml-stylesheet/@href");
+        Assert.Equal(value, finding.Actual);
+    }
+
+    [Theory]
     [InlineData(false, "file://localhost/resources/us-regional-v3-3.dtd")]
     [InlineData(true, "file://localhost/resources/us-regional.xsl")]
     [InlineData(true, "FILE://LOCALHOST/C:/resources/us-regional.xsl")]
@@ -286,6 +302,8 @@ public sealed class FdaRegionalResourceLocationRuleTests
     [Theory]
     [InlineData(false, "file:///C:/resources/us-regional-v3-3.dtd")]
     [InlineData(false, "FILE:///resources/us-regional-v3-3.dtd")]
+    [InlineData(false, "FILE:/resources/us-regional-v3-3.dtd")]
+    [InlineData(true, "file:/resources/us%20regional.xsl")]
     [InlineData(true, "file:///resources/us-regional.xsl")]
     [InlineData(true, "file:///resources/us%20regional.xsl")]
     public async Task ExplicitFileUrisAreLocalResources(bool stylesheet, string value)
@@ -322,6 +340,11 @@ public sealed class FdaRegionalResourceLocationRuleTests
     [InlineData("file:///resources/style.xsl#part")]
     [InlineData("file:///resources/%ZZ.xsl")]
     [InlineData("file:relative.xsl")]
+    [InlineData("file:/")]
+    [InlineData("file:/resources/%ZZ.xsl")]
+    [InlineData("file:/resources/a b.xsl")]
+    [InlineData("file:/resources/style.xsl?rev=1")]
+    [InlineData("file:/resources/style.xsl#part")]
     [InlineData(" file:///resources/style.xsl")]
     [InlineData("file:///resources/style.xsl ")]
     [InlineData("file:///resources/us regional.xsl")]
@@ -477,7 +500,8 @@ public sealed class FdaRegionalResourceLocationRuleTests
             if (scenario is not ("no-pi-tail" or "late-pi-tail")) regional = regional.Insert(regional.IndexOf("<!DOCTYPE", StringComparison.Ordinal), stylePi);
             if (scenario is "file-style" or "file-style-tail") regional = regional.Replace("../../util/style/us-regional.xsl", "file:///resources/us-regional.xsl", StringComparison.Ordinal);
             if (scenario is "localhost-style" or "localhost-style-tail") regional = regional.Replace("../../util/style/us-regional.xsl", "file://localhost/resources/us-regional.xsl", StringComparison.Ordinal);
-            if (scenario is "tail" or "file-style-tail" or "localhost-style-tail") regional = regional[..^8];
+            if (scenario is "short-file" or "short-file-tail") regional = regional.Replace("../../util/style/us-regional.xsl", "file:/resources/us-regional.xsl", StringComparison.Ordinal);
+            if (scenario is "tail" or "file-style-tail" or "localhost-style-tail" or "short-file-tail") regional = regional[..^8];
             if (scenario is "no-pi-tail" or "late-pi-tail") regional = regional[..^8] + (scenario == "late-pi-tail" ? stylePi : "");
             _files["0001/m1/us/us-regional.xml"] = Encoding.UTF8.GetBytes(regional);
             Manifest = new(app, "0001", _files.Select(file => new PackageInputFile(file.Key, file.Value.Length, Convert.ToHexString(SHA256.HashData(file.Value)).ToLowerInvariant(), Convert.ToHexString(MD5.HashData(file.Value)).ToLowerInvariant())), [], [], []);

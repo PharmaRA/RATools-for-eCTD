@@ -3845,7 +3845,7 @@
       "category": "Files",
       "ruleVersion": "4.7.1",
       "profileSnapshotIds": ["us-fda-3.2.2-m1-3.3-development-v1"],
-      "applicableScope": "Bound current US regional declarations and retained stylesheet instructions under captured M1 v2.6 from 2025-03-31.",
+      "applicableScope": "Bound current US regional declarations and retained stylesheet instructions under captured M1 v2.6 from 2025-03-31, including authority-less file:/path resource locations.",
       "applicability": "Always",
       "severity": "Error",
       "requiredForReadiness": true,

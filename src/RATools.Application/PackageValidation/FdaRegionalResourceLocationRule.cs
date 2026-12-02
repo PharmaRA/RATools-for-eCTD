@@ -76,6 +76,11 @@ internal static class FdaRegionalResourceLocationRule
         {
             Tick();
             if (string.IsNullOrWhiteSpace(value) || value != value.Trim() || value.Contains('\\') || value.Contains('?') || value.Contains('#')) return false;
+            // RFC 8089 §2 and Appendix B: file:/path has no authority. Validate its
+            // equivalent empty-authority spelling without opening or resolving the resource.
+            if (value.StartsWith("file:/", StringComparison.OrdinalIgnoreCase) && value.Length > 6 && value[6] != '/')
+                return Uri.TryCreate("file://" + value[5..], UriKind.Absolute, out var shortUri) && shortUri.IsFile &&
+                    shortUri.Host.Length == 0 && shortUri.IsWellFormedOriginalString();
             if (value.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
                 return Uri.TryCreate(value, UriKind.Absolute, out var fileUri) && fileUri.IsFile && fileUri.IsWellFormedOriginalString() &&
                     fileUri.Host.Length == 0 && fileUri.Query.Length == 0 && fileUri.Fragment.Length == 0 && fileUri.AbsolutePath.Length > 0;
