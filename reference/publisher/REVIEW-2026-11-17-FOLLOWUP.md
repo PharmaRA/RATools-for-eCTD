@@ -1,5 +1,9 @@
 # 2026-11-17 审阅后续执行账本
 
+**第290条：FDA1985，完整 STF 的空研究标题。** 普通 STF、恢复候选的空元素以及只有空格的普通标题均已读完且通过 DTD，原判定却是 NotEvaluated；第四项损坏尾部的对照保持未知。FDA 4.7 第42页和 STF 2.6.1 第5页要求提供研究标题，而非仅提供一个元素。只对唯一、结构一致、无子节点且文本为空或仅含 XML 空白的标题报缺失；不据重复元素、截断或其他 Unicode 空白推断缺失。只读自审核对了标题归属、位置、预算、未知输入和报告层状态。未用子代理。
+
+本机入口 `scripts/local-check/native-no-delete/run-package-regression.ps1`；资格 `remaining107-qualification-20261201-v1`。红测构建0、测试1，3项 `Expected: Fail / Actual: NotEvaluated`，1项截断对照通过。`.artifacts/local-check/fda1985-title-text-{red,final,consumers}-20261202/summary.json` 含实际筛选式。最终构建与测试退出0，规则99/99、消费者28/28，127个不同测试ID全过、无跳过。共同程序集 `92d95b4c69bb7f799f3501aa00151b7fb814199875631223bf6872b291db8d8a`，源码清单 `8f67caafd5a41099d97a64ab62811b3d9d33a8cde091cca420972cf0cf375201`，五个交付输入逐项匹配。进程树按保护器回执停止，归档已核对SHA，自有构建产物已移入回收站。目录合同167条通过，file-v152；本项计局部修复，不计完整关闭。
+
 **第267条：1314起逐条关闭条件及1425叶归属。**
 
 |规则|尚缺什么才能关闭；本轮决定|

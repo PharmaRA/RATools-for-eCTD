@@ -104,20 +104,27 @@ internal static class FdaStfStudyTitlePresenceRule
                 var identifiers = Children(roots[0], "study-identifier", elements);
                 if (identifiers.Count > 1) { incomplete = true; continue; }
                 var titles = identifiers.Count == 1 ? Children(identifiers[0], "title", elements) : [];
+                if (titles.Count > 1 || titles.Count == 1 && titles[0].Children.Count != 0)
+                { incomplete = true; continue; }
                 if (titles.Count > 0)
                 {
-                    incomplete |= titles.Count != 1 || titles[0].Children.Count != 0 || string.IsNullOrWhiteSpace(titles[0].Text) || document.DtdStatus != CheckStatus.Pass;
-                    continue;
+                    var text = titles[0].Text;
+                    if (text.AsSpan().IndexOfAnyExcept(" \t\r\n") >= 0)
+                    {
+                        incomplete |= string.IsNullOrWhiteSpace(text) || document.DtdStatus != CheckStatus.Pass;
+                        continue;
+                    }
                 }
                 // A missing required title itself makes DTD validation fail. Only
                 // complete, coherent structure proves absence; generic DTD errors do not.
                 if (remaining <= 0) { incomplete = true; continue; }
                 remaining--;
                 findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
-                    "A completely read STF omits its required research title element.",
-                    (identifiers.Count == 1 ? identifiers[0] : roots[0]).Location with
+                    titles.Count == 0 ? "A completely read STF omits its required research title element." :
+                        "The research title in a completely read STF contains no text other than XML whitespace.",
+                    (titles.Count == 1 ? titles[0] : identifiers.Count == 1 ? identifiers[0] : roots[0]).Location with
                     { FieldPath = "study-identifier/title", Files = [new(bound.SourceId, document.LogicalPath)] },
-                    Expected: "A research title in study-identifier", Actual: "Absent"));
+                    Expected: "A research title in study-identifier", Actual: titles.Count == 0 ? "Absent" : "Empty research title"));
                 retainProgress?.Invoke(new(RuleId, CheckStatus.Fail, "A study title omission is established; other documents may remain unqualified.", findings.ToArray()));
             }
             var targetXml = Xml(target);
@@ -164,7 +171,7 @@ internal static class FdaStfStudyTitlePresenceRule
         catch (TitlePresenceWorkLimitException) { incomplete = true; }
         cancellationToken.ThrowIfCancellationRequested();
         return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : applicable ? CheckStatus.Pass : CheckStatus.NotApplicable,
-            "Checked complete research title element presence without borrowing doc-content titles, including separately qualified current regional-misclassification observations. Recovery does not qualify ordinary inventory. Empty/whitespace content and ambiguous duplicate identity remain unqualified; a local presence Pass is not complete title-quality acceptance.", findings);
+            "Checked for an absent research title or a title containing only XML whitespace, without borrowing doc-content titles. Unread content, ambiguous identities and other whitespace-only text remain unqualified. Recovery does not qualify ordinary inventory.", findings);
 
         bool QualifiedRecovery(PackageXmlInspection xml, ParsedStudyTaggingFile document)
         {

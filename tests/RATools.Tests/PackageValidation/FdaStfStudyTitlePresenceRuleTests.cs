@@ -15,11 +15,36 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
     private const string RuleId = "FDA47-1985";
 
     [Theory]
+    [InlineData("empty", CheckStatus.Fail)]
+    [InlineData("space", CheckStatus.Fail)]
+    [InlineData("recovered-empty", CheckStatus.Fail)]
+    [InlineData("recovered-tail-missing", CheckStatus.NotEvaluated)]
+    public async Task CompleteTitleWithoutTextIsNotAnUnreadTitle(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario);
+        var xml = Assert.Single(fixture.Lifecycle.XmlInspections);
+        var stf = Assert.Single(xml.StudyTaggingFiles.Documents.Concat(xml.StudyTaggingFiles.RegionalMisclassificationCandidates));
+        Assert.Contains("stf-dtd", stf.ResolvedAssets);
+        if (expected == CheckStatus.Fail)
+        {
+            Assert.True(stf.ReadComplete);
+            Assert.Equal(CheckStatus.Pass, stf.DtdStatus);
+            Assert.True(string.IsNullOrWhiteSpace(Assert.Single(stf.Elements, e => e.LocalName == "title").Text));
+        }
+        else Assert.False(stf.ReadComplete);
+        var result = Inspect(fixture)!;
+        Assert.Equal(expected, result.Status);
+        if (expected == CheckStatus.Fail) Assert.Equal("Empty research title", Assert.Single(result.Findings).Actual);
+        else Assert.Empty(result.Findings);
+    }
+
+    [Theory]
     [InlineData("recovered-missing", CheckStatus.Fail)]
     [InlineData("recovered-no-identifier", CheckStatus.Fail)]
     [InlineData("recovered-doc-title-only", CheckStatus.Fail)]
     [InlineData("recovered-present", CheckStatus.NotEvaluated)]
-    [InlineData("recovered-empty", CheckStatus.NotEvaluated)]
+    [InlineData("recovered-empty", CheckStatus.Fail)]
+    [InlineData("recovered-space", CheckStatus.Fail)]
     [InlineData("recovered-tail-missing", CheckStatus.NotEvaluated)]
     public async Task RecoveredStfKeepsResearchTitleAbsenceAndUnreadStructureDistinct(string scenario, CheckStatus expected)
     {
@@ -30,7 +55,8 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
         Assert.Equal(scenario != "recovered-tail-missing", recovered.ReadComplete);
         Assert.Contains("stf-dtd", recovered.ResolvedAssets);
         Assert.Equal("study", Assert.Single(recovered.Elements, element => element.ParentPath is null).LocalName);
-        if (expected == CheckStatus.Fail) Assert.Equal(CheckStatus.Fail, recovered.DtdStatus);
+        var empty = scenario is "recovered-empty" or "recovered-space";
+        if (expected == CheckStatus.Fail) Assert.Equal(empty ? CheckStatus.Pass : CheckStatus.Fail, recovered.DtdStatus);
         var check = Inspect(fixture)!;
         Assert.Equal(expected, check.Status);
         if (expected == CheckStatus.Fail)
@@ -38,7 +64,7 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
             var finding = Assert.Single(check.Findings);
             Assert.Equal("0001/m4/study/stf-A.xml", finding.Location.LogicalPath);
             Assert.Equal("study-identifier/title", finding.Location.FieldPath);
-            Assert.Equal("Absent", finding.Actual);
+            Assert.Equal(empty ? "Empty research title" : "Absent", finding.Actual);
         }
         else Assert.Empty(check.Findings);
     }
@@ -96,7 +122,6 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
     }
 
     [Theory]
-    [InlineData("recovered-space")]
     [InlineData("recovered-duplicate")]
     [InlineData("recovered-tail-present")]
     public async Task RecoveryDoesNotUpgradeUnqualifiedTitleSemantics(string scenario)
@@ -203,8 +228,8 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
     [InlineData("missing", CheckStatus.Fail)]
     [InlineData("no-identifier", CheckStatus.Fail)]
     [InlineData("doc-title-only", CheckStatus.Fail)]
-    [InlineData("empty", CheckStatus.NotEvaluated)]
-    [InlineData("space", CheckStatus.NotEvaluated)]
+    [InlineData("empty", CheckStatus.Fail)]
+    [InlineData("space", CheckStatus.Fail)]
     [InlineData("duplicate", CheckStatus.NotEvaluated)]
     [InlineData("tail-missing", CheckStatus.NotEvaluated)]
     [InlineData("tail-present", CheckStatus.NotEvaluated)]
@@ -350,8 +375,8 @@ public sealed class FdaStfStudyTitlePresenceRuleTests
     [InlineData("present", CheckStatus.Pass, CheckStatus.NotEvaluated)]
     [InlineData("missing", CheckStatus.Fail, CheckStatus.Fail)]
     [InlineData("ordinary", CheckStatus.NotApplicable, CheckStatus.NotApplicable)]
-    [InlineData("empty", CheckStatus.NotEvaluated, CheckStatus.NotEvaluated)]
-    public async Task PartialReportDoesNotOverclaimEmptyTitleSemantics(string scenario, CheckStatus raw, CheckStatus coverage)
+    [InlineData("empty", CheckStatus.Fail, CheckStatus.Fail)]
+    public async Task PartialReportRetainsKnownTitleOmissions(string scenario, CheckStatus raw, CheckStatus coverage)
     {
         var fixture = await Fixture(scenario);
         Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);

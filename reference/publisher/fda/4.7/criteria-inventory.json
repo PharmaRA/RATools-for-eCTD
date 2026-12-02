@@ -1753,7 +1753,7 @@
           "tests/RATools.Tests/PackageValidation/FdaStfStudyTitlePresenceRuleTests.cs",
           "tests/RATools.Tests/PackageValidation/FdaChecksumAttributeInterruptionTests.cs"
         ],
-        "note": "Detects absent research title elements from complete unique, bidirectionally consistent and root-connected STF structure, including qualified historical content and separately qualified current regional-misclassification observations. Recovery requires capture SHA, actual root/location, pinned DTD and a unique failed rootless regional read; ordinary/recovered conflicts remain unknown and recovery cannot authorize whole-scope Pass. Document titles do not substitute; missing required title can be proved despite its resulting DTD failure. Empty/whitespace content and ambiguous duplicate identities remain unqualified. Latest eight-class Windows regression 495/495 including 95 title cases (48 new recovery cases) and bounded main-agent read-only review passed without subagents; coverage remains Partial."
+        "note": "Detects absent research titles and unique simple title elements containing only XML whitespace or no text after complete reading. Qualified historical content and separately qualified regional-misclassification observations are included. Recovery requires capture SHA, actual root/location, pinned DTD and a unique failed rootless regional read. Document titles cannot substitute; generic DTD failure alone does not prove omission. Other whitespace-only text, ambiguous duplicate identities and incomplete evidence remain unqualified."
       }
     },
     {
