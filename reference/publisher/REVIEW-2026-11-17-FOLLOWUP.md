@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**第322条：FDA5117，同文档GoTo书签缩放。** 本轮实读PDF Reference 1.7物理第582、654页表8.2/8.49，配合已归档FDA PDF4.1的书签倍率要求。新增默认关闭的本地页资格回调；实际调用方仅在当前解析页表命中精确对象号/代次、页数一致且完整页树资格通过时授权。读取器另扣书签工作额度，并在正常回调返回后检查取消；普通读取失败/限额不发布事实，取消和输入变化传播。额外动作键、错误页对象、未知目的地、坏书签树均不授权，零/null XYZ继续保持倍率。旧远端分支不因本地能力额外读取页树。主代理限定只读自审通过，未使用子代理。
+
+本机入口仍为 `scripts/local-check/native-no-delete/run-package-regression.ps1`，资格 `remaining107-qualification-20261201-v1`。`.artifacts/local-check/fda5117-local-fit-red-20261203/` 构建0、测试1，21项8败13过；八种真实PDF均先通过解析、书签存在及完整页数前提，再得到预期Fail实际NotEvaluated。首轮 `final` 构建0、测试124，保护器报告600秒超时并停止全部5个测试进程；其中坏父页夹具要求ParseError为空的前提错误，已改为承认解析拒绝，不放宽生产门槛。`legacy-a` 因PowerShell捕获变量覆盖而选中0项，不计通过，日志保留。
+
+最终 `final2`、`legacy-a2`、`legacy-b` 三组均测试退出0，90+132+139=361/361唯一用例（全部278项5117、52项直接消费者、31项跨规则隔离），零失败零跳过。均复用final2构建，程序集SHA `4a841c87aeaf5b7f4d96a29c469749c109842dba1e3705e983c3d186bc922d9c`，源码清单SHA `61b9e4d3c6a9d7f47a0de02659525a050ccc5b581f815941f9097bdcf52fcc49`；七交付输入匹配。TRX SHA依次为 `646f55c5ef33580eb7d13de62075778805da58739ba0c49af2c75d9439832e13`、`664a5d49d7a3d42765054c8878d0fc30efad54646dcfd7c60fb135c3e7c842cd`、`c80001f429716cf238e243c0a85f9579bb7113e980f31a57d3cfe0a63e8181f5`。完整筛选式见各summary.json。目录167条合同通过，canonical SHA `9951ded6409666c2f0c36f692bd0081c6169bc7ccbda98678944befaad1533b5`。构建26/26、各测试5/5受保护，终态均由保护器停止，不称自然退出。证据副本位于 `backups/session233-resume-20261202-213715/evidence/`；早期shared的31项通过仅作历史记录，不与最终同构建结果重复计数。状态仍Partial，完整关闭0、从266条后累计局部修复5、剩余80。
+
 **第310条：FDA5040，必需线性化参数的直接null。** 本轮实读PDF Reference 1.7物理第63、1028–1030页，来源SHA `4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`。字典null等同省略，L/H/O/E/N/T均必需。读取器只在原始版本精确为1/1.0、首对象窗口完整、全部直接键值唯一且扫描正常结束后发布缺失参数事实；重复键双顺序/转义别名、嵌套null、字符串、名称、可选P、其他版本及窗口不足保持原边界。未验证完整线性化，不产生Pass。主代理完成限定只读自审，未使用子代理。
 
 本机入口 `scripts/local-check/native-no-delete/run-package-regression.ps1`，资格 `remaining107-qualification-20261201-v1`。红测 `.artifacts/local-check/fda5040-null-required-red-20261202/` 构建0、测试1，六个真实PDF在解析成功后预期Fail实际NotEvaluated，另两项直接读取器预期MissingRequiredParameter实际DeclaredUnverified；17项8败9过。首轮 `fda5040-null-required-final-20261202` 为203项202过1败，唯一旧L=null未知断言已由新增实际PDF覆盖，按规范移出旧未知集合，生产代码未再改动。

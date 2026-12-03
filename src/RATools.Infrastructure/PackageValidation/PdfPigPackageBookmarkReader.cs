@@ -8,7 +8,8 @@ namespace RATools.Infrastructure.PackageValidation;
 // All structural links must agree before any candidate is published.
 internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
     Func<IndirectReferenceToken, IToken?>? resolveFileString = null,
-    Func<IndirectReferenceToken, IToken?>? resolveFileType = null)
+    Func<IndirectReferenceToken, IToken?>? resolveFileType = null,
+    Func<IndirectReferenceToken, bool>? qualifyLocalPage = null)
 {
     private readonly HashSet<IndirectReference> _seen = [];
     private readonly List<PdfBookmarkFileTarget> _targets = [];
@@ -128,25 +129,41 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
 
     private void ReadZoom(DictionaryToken item, int number)
     {
-        if (HasAny(item, "Dest", "AA") || Resolve(Get(item, "A")) is not DictionaryToken action ||
-            Name(Get(action, "S")) != "GoToR" || HasAny(action, "Next") ||
+        if (HasAny(item, "Dest", "AA") || Resolve(Get(item, "A")) is not DictionaryToken action) return;
+        var subtype = Name(Get(action, "S"));
+        if (subtype is not ("GoToR" or "GoTo") || HasAny(action, "Next") ||
             Get(action, "Type") is not null && Name(Get(action, "Type")) != "Action") return;
-        var rawFile = Resolve(Get(action, "F"));
-        string? file;
-        if (rawFile is DictionaryToken specification)
+        ArrayToken destination;
+        if (subtype == "GoTo")
         {
-            // Table 3.41: explicit nonvolatile false retains ordinary file identity.
-            // Other values, including indirect false, remain independently unqualified.
-            if (HasAny(specification, "FS", "EF", "RF", "DOS", "Mac", "Unix", "ID") ||
-                HasAny(specification, "V") && Get(specification, "V") is not BooleanToken { Data: false } ||
-                Get(specification, "Type") is not null && Name(Get(specification, "Type")) != "Filespec") return;
-            file = Text(Resolve(Get(specification, "F")));
-            if (Get(specification, "UF") is { } unicode && Text(Resolve(unicode)) != file) return;
+            if (qualifyLocalPage is null || action.Data.Count != (HasAny(action, "Type") ? 3 : 2) ||
+                Resolve(Get(action, "D")) is not ArrayToken { Length: >= 2 } local ||
+                local.Data[0] is not IndirectReferenceToken target) return;
+            Tick();
+            var qualified = qualifyLocalPage(target);
+            token.ThrowIfCancellationRequested();
+            if (!qualified) return;
+            destination = local;
         }
-        else file = Text(rawFile);
-        if (string.IsNullOrWhiteSpace(file) || file.Any(character => character is < ' ' or > '~') ||
-            Resolve(Get(action, "D")) is not ArrayToken destination || destination.Length < 2 ||
-            Resolve(destination.Data[0]) is not NumericToken { HasDecimalPlaces: false } page || page.Long < 0) return;
+        else
+        {
+            if (subtype != "GoToR") return;
+            var rawFile = Resolve(Get(action, "F"));
+            string? file;
+            if (rawFile is DictionaryToken specification)
+            {
+                if (HasAny(specification, "FS", "EF", "RF", "DOS", "Mac", "Unix", "ID") ||
+                    HasAny(specification, "V") && Get(specification, "V") is not BooleanToken { Data: false } ||
+                    Get(specification, "Type") is not null && Name(Get(specification, "Type")) != "Filespec") return;
+                file = Text(Resolve(Get(specification, "F")));
+                if (Get(specification, "UF") is { } unicode && Text(Resolve(unicode)) != file) return;
+            }
+            else file = Text(rawFile);
+            if (string.IsNullOrWhiteSpace(file) || file.Any(character => character is < ' ' or > '~') ||
+                Resolve(Get(action, "D")) is not ArrayToken remote || remote.Length < 2 ||
+                Resolve(remote.Data[0]) is not NumericToken { HasDecimalPlaces: false } page || page.Long < 0) return;
+            destination = remote;
+        }
         var mode = Name(destination.Data[1]);
         var kind = PdfBookmarkZoomKind.Unknown;
         if (mode == "Fit" && destination.Length == 2) kind = PdfBookmarkZoomKind.FitPage;

@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v85";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v86";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -133,6 +133,7 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
         public PdfImageOnlyStatus ReadImageOnly() => new PdfPigPackageImageOnlyReader(document, Resolve, limits, cancellationToken).Read();
         public IReadOnlyList<PdfBookmarkFileTarget> ReadBookmarkFiles()
         {
+            bool? localPagesQualified = null;
             var reader = new PdfPigPackageBookmarkReader(Resolve, limits, cancellationToken, reference =>
             {
                 // The ordinary Resolve walks chains. This separate callback
@@ -148,6 +149,13 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 var value = document.Structure.GetObject(reference.Data)?.Data;
                 cancellationToken.ThrowIfCancellationRequested();
                 return value;
+            }, qualifyLocalPage: reference =>
+            {
+                Count(0);
+                if (!_pageNumbers.ContainsKey(reference.Data) || _pages.Count != document.NumberOfPages) return false;
+                localPagesQualified ??= ReadQualifiedPageCount() is not null;
+                cancellationToken.ThrowIfCancellationRequested();
+                return localPagesQualified.Value;
             });
             var files = reader.Read(document.Structure.Catalog.CatalogDictionary);
             MultipleBookmarkActions = reader.MultipleActions;
