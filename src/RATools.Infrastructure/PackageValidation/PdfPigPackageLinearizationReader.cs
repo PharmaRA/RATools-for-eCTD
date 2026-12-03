@@ -21,7 +21,8 @@ internal static class PdfPigPackageLinearizationReader
             try
             {
                 stream.Position = 0;
-                var bytes = new byte[(int)Math.Min(1024, stream.Length)];
+                var fileLength = stream.Length;
+                var bytes = new byte[(int)Math.Min(1024, fileLength)];
                 var used = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
                 token.ThrowIfCancellationRequested();
                 if (used < 9 || !bytes.AsSpan(0, 5).SequenceEqual("%PDF-"u8) || bytes[5] is < (byte)'0' or > (byte)'9' || bytes[6] != '.' ||
@@ -65,6 +66,7 @@ internal static class PdfPigPackageLinearizationReader
                 string? currentKey = null;
                 var knownVersion = false;
                 var nullRequiredParameter = false;
+                long? declaredLength = null;
                 while (work-- > 0)
                 {
                     token.ThrowIfCancellationRequested();
@@ -74,7 +76,8 @@ internal static class PdfPigPackageLinearizationReader
                         if (!numeric) return PdfLinearizationStatus.NonNumericDeclaration;
                         return knownVersion && (nullRequiredParameter || !keys.Contains("L") || !keys.Contains("H") || !keys.Contains("O") ||
                             !keys.Contains("E") || !keys.Contains("N") || !keys.Contains("T"))
-                            ? PdfLinearizationStatus.MissingRequiredParameter : PdfLinearizationStatus.DeclaredUnverified;
+                            ? PdfLinearizationStatus.MissingRequiredParameter : knownVersion && declaredLength > fileLength
+                                ? PdfLinearizationStatus.DeclaredLengthExceedsFile : PdfLinearizationStatus.DeclaredUnverified;
                     }
                     if (entries.CurrentToken is CommentToken) continue;
                     if (expectingKey)
@@ -94,6 +97,17 @@ internal static class PdfPigPackageLinearizationReader
                         while (stop < firstEnd - 2 && bytes[(int)stop] is >= (byte)'0' and <= (byte)'9' or (byte)'+' or (byte)'-' or (byte)'.') stop++;
                         var spelling = bytes.AsSpan((int)start, (int)(stop - start));
                         knownVersion = spelling.SequenceEqual("1"u8) || spelling.SequenceEqual("1.0"u8);
+                    }
+                    else if (numeric && currentKey == "L" && entries.CurrentToken is NumericToken { HasDecimalPlaces: false })
+                    {
+                        var start = firstStart + 2 + entries.CurrentTokenStart;
+                        if (start < firstStart + 2 || start >= firstEnd - 2) return unqualified;
+                        var stop = start;
+                        while (stop < firstEnd - 2 && bytes[(int)stop] is >= (byte)'0' and <= (byte)'9' or (byte)'+' or (byte)'-') stop++;
+                        if (stop < firstEnd - 2 && bytes[(int)stop] is (0 or 9 or 10 or 12 or 13 or 32 or (byte)'/' or (byte)'%' or (byte)'<' or (byte)'>' or (byte)'[' or (byte)']' or (byte)'(' or (byte)')') &&
+                            long.TryParse(System.Text.Encoding.ASCII.GetString(bytes.AsSpan((int)start, (int)(stop - start))),
+                            System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var length) && length >= 0)
+                            declaredLength = length;
                     }
                     expectingKey = !expectingKey;
                 }

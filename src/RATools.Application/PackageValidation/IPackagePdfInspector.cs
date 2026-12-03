@@ -19,7 +19,7 @@ public enum PdfFontEmbeddingStatus { Unknown, Missing }
 public sealed record PdfFontObservation(string ObjectPath, string? BaseFont, string? Subtype, PdfFontEmbeddingStatus Embedding);
 public sealed record PdfVersionDeclaration(string HeaderVersion, bool HasCatalogVersion, bool HasExtensions, bool HasMetadata,
     string? CatalogVersion = null, bool CatalogVersionIsNull = false, bool ExtensionsIsNull = false, bool MetadataIsNull = false);
-public enum PdfLinearizationStatus { Unknown, MissingFirstObjectDeclaration, DeclaredUnverified, NonDictionaryFirstObject, NonNumericDeclaration, MissingRequiredParameter }
+public enum PdfLinearizationStatus { Unknown, MissingFirstObjectDeclaration, DeclaredUnverified, NonDictionaryFirstObject, NonNumericDeclaration, MissingRequiredParameter, DeclaredLengthExceedsFile }
 public enum PdfOpeningZoomKind { Unknown, FitPage, FixedFactor, FitWidth, FitHeight, FitRectangle, FitBoundingBox, FitBoundingWidth, FitBoundingHeight }
 public sealed record PdfOpeningViewFacts(string? PageMode, bool? HasBookmarks, bool HasViewActions,
     PdfOpeningZoomKind OpeningZoom = PdfOpeningZoomKind.Unknown);
