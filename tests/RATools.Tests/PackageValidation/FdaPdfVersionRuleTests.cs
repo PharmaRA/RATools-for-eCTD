@@ -8,6 +8,8 @@ using RATools.Domain.PackageValidation;
 using RATools.Domain.Standards;
 using RATools.Infrastructure.PackageValidation;
 using RATools.Infrastructure.Persistence.InMemory;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Tokens;
 
 namespace RATools.Tests.PackageValidation;
 
@@ -144,6 +146,137 @@ public sealed class FdaPdfVersionRuleTests
         Assert.Equal(CheckStatus.NotEvaluated, check.Status);
         Assert.Empty(check.Findings);
     }
+
+    [Theory]
+    [InlineData("/Version /1.7 /Version /1.4")]
+    [InlineData("/Version /1.4 /Version /1.7")]
+    [InlineData("/Version /1.7 /Ver#73ion /1.4")]
+    [InlineData("/Version /1.7 /Version /1.7")]
+    public async Task DuplicateCatalogVersionKeysCannotAuthorizeOrdinaryVersion(string catalog)
+    {
+        var result = await Run(await Fixture(Build("1.3", catalog)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Empty(Assert.Single(result.Checks, item => item.RuleId == RuleId).Findings);
+        Assert.Null(facts.VersionDeclaration);
+    }
+
+    [Theory]
+    [InlineData("/Pages 2 0 R")]
+    [InlineData("/Type /Catalog")]
+    [InlineData("/Extensions << >> /Extensions null")]
+    [InlineData("/Metadata 7 0 R /Metadata null")]
+    public async Task OtherDuplicateCatalogKeysDoNotSupplyQualifiedVersionFacts(string extra)
+    {
+        var result = await Run(await Fixture(Build("1.3", extra)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Null(facts.VersionDeclaration);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("/Private << /Version /1.4 >> /Version /1.7")]
+    [InlineData("/Private (/Version /1.4) /Version /1.7")]
+    [InlineData("/Private (\\200\\050Version\\051) /Version /1.7")]
+    [InlineData("/Private <312e37> /Version /1.7")]
+    [InlineData("/Private << /Note (/Version /1.4) >> /Version /1.7")]
+    [InlineData("% /Version /1.4\n/Version /1.7")]
+    [InlineData("/Private 7 0 R /Version 8 0 R")]
+    public async Task OriginalCatalogQualificationDistinguishesNestedValuesAndComments(string catalog)
+    {
+        var result = await Run(await Fixture(Build("1.3", catalog, "null", "/1.7")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal("1.7", facts.VersionDeclaration!.CatalogVersion);
+        Assert.Equal(CheckStatus.Pass, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Fact]
+    public async Task CatalogOutsideOriginalEvidenceWindowRemainsUnknown()
+    {
+        var result = await Run(await Fixture(Build("1.3", "/Private (" + new string('x', 4096) + ") /Version /1.7")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Null(facts.VersionDeclaration);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("1 0 obj << /Version /1.7 >> endobj\n", 0, true)]
+    [InlineData("1 1 obj << /Version /1.7 >> endobj\n", 0, false)]
+    [InlineData("2 0 obj << /Version /1.7 >> endobj\n", 0, false)]
+    [InlineData("1 0 obj << /Version /1.7 >> endobj\n", 1, false)]
+    [InlineData("1 0 obj << /Version /1.7 >> endobj", 0, false)]
+    [InlineData("1 0 obj << /Version /1.4 >> endobj\n", 0, false)]
+    [InlineData("1 0 obj << /Version /1.4 /Version /1.7 >> endobj\n", 0, false)]
+    [InlineData("1 0 obj << /Version /1.7 /Private >> endobj\n", 0, false)]
+    public void OriginalVersionDictionaryRequiresExactRootEvidence(string raw, int offset, bool expected)
+    {
+        using var stream = new MemoryStream(Encoding.ASCII.GetBytes(raw));
+        stream.Position = 3;
+        var reference = new IndirectReference(1, 0);
+        var dictionary = VersionDictionary("1.7");
+        var source = new ObjectToken(XrefLocation.File(offset), reference, dictionary);
+        var reader = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.Equal(expected, reader.CheckDictionary(reference, source, dictionary));
+        Assert.Equal(3, stream.Position);
+    }
+
+    [Theory]
+    [InlineData(4095, true)]
+    [InlineData(4096, false)]
+    public void OriginalVersionDictionaryRequiresCompleteWindow(int delimiterOffset, bool expected)
+    {
+        const string prefix = "1 0 obj << /Version /1.7 >>";
+        using var stream = new MemoryStream(Encoding.ASCII.GetBytes(prefix.PadRight(delimiterOffset - 6) + "endobj\n"));
+        var reference = new IndirectReference(1, 0);
+        var dictionary = VersionDictionary("1.7");
+        var reader = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.Equal(expected, reader.CheckDictionary(reference, new(XrefLocation.File(0), reference, dictionary), dictionary));
+    }
+
+    [Fact]
+    public void ParsedCatalogMustMatchTheReferencedRootDictionary()
+    {
+        using var stream = new MemoryStream("1 0 obj << /Version /1.7 >> endobj\n"u8.ToArray());
+        var reference = new IndirectReference(1, 0);
+        var source = new ObjectToken(XrefLocation.File(0), reference, VersionDictionary("1.7"));
+        var reader = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.False(reader.CheckDictionary(reference, source, VersionDictionary("1.4")));
+        Assert.False(reader.CheckDictionary(new(2, 0), source, VersionDictionary("1.7")));
+        Assert.False(reader.CheckDictionary(reference, null, VersionDictionary("1.7")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OriginalCatalogScanPropagatesSharedBudgetOrCancellation(bool cancelled)
+    {
+        using var stream = new MemoryStream("1 0 obj << /Version /1.7 >> endobj\n"u8.ToArray());
+        stream.Position = 3;
+        var reference = new IndirectReference(1, 0);
+        var dictionary = VersionDictionary("1.7");
+        var source = new ObjectToken(XrefLocation.File(0), reference, dictionary);
+        using var cancellation = new CancellationTokenSource();
+        var work = 0;
+        var reader = new PdfPigNullActivationReader(stream, new(), () =>
+        {
+            if (++work != 6) return;
+            if (cancelled) { cancellation.Cancel(); cancellation.Token.ThrowIfCancellationRequested(); }
+            throw new PdfInspectionLimitException("Original catalog work exhausted.");
+        }, cancellation.Token);
+        if (cancelled) Assert.ThrowsAny<OperationCanceledException>(() => reader.CheckDictionary(reference, source, dictionary));
+        else Assert.Throws<PdfInspectionLimitException>(() => reader.CheckDictionary(reference, source, dictionary));
+        Assert.Equal(6, work);
+        Assert.Equal(3, stream.Position);
+    }
+
+    private static DictionaryToken VersionDictionary(string version) => new(new Dictionary<NameToken, IToken>
+    {
+        [NameToken.Create("Version")] = NameToken.Create(version)
+    });
 
     [Theory]
     [InlineData("1.3", "1.3", true, "1.7", CheckStatus.Pass)]

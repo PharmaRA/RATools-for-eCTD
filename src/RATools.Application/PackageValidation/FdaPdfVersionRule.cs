@@ -91,7 +91,7 @@ internal static class FdaPdfVersionRule
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : interrupted || _incomplete || _observed.Count != _expected.Count ? CheckStatus.NotEvaluated :
                 _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.Pass,
-                "Original ordinary-PDF headers and qualified direct or one-hop indirect Catalog Version names are compared using the later declaration. Other catalog values, extensions, metadata/PDF-A qualification, unsupported parser versions, actual feature conformance, historical references, non-PDF-named contents and pre-4.1 policy remain unqualified.", _findings.ToArray());
+                "Original ordinary-PDF headers and qualified direct or one-hop indirect Catalog Version names are compared using the later declaration after bounded original Catalog dictionary qualification. Duplicate keys, unqualified original dictionaries, other catalog values, extensions, metadata/PDF-A qualification, unsupported parser versions, actual feature conformance, historical references, non-PDF-named contents and pre-4.1 policy remain unqualified.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);

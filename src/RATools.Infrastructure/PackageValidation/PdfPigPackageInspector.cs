@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v87";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v88";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -65,6 +65,7 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
         {
             if (!stream.CanSeek) return null;
             var saved = stream.Position;
+            var terminalFailure = false;
             try
             {
                 stream.Position = 0;
@@ -74,13 +75,23 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                     header[7] is < (byte)'0' or > (byte)'9' || header[8] is not ((byte)'\r' or (byte)'\n')) return null;
                 var catalog = document.Structure.Catalog.CatalogDictionary;
                 token.ThrowIfCancellationRequested();
+                if (!navigation.QualifyVersionCatalog(stream)) return null;
                 return new(System.Text.Encoding.ASCII.GetString(header[5..8]), catalog.ContainsKey(NameToken.Create("Version")),
                     catalog.ContainsKey(NameToken.Create("Extensions")), catalog.ContainsKey(NameToken.Create("Metadata")),
                     catalog.TryGet(NameToken.Create("Version"), out var declared) ? navigation.ReadVersionName(declared) : null);
             }
-            finally { stream.Position = saved; }
+            catch (Exception exception) when (exception is OperationCanceledException or PackageInputChangedException)
+            {
+                terminalFailure = true;
+                throw;
+            }
+            finally
+            {
+                try { stream.Position = saved; }
+                catch (Exception) when (terminalFailure) { }
+            }
         }
-        catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException))
+        catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
         {
             // Supplementary version inspection must not reclassify parsed PDF content as corrupt.
             return null;
@@ -112,6 +123,15 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
         private bool _uriBase;
 
         public PackagePdfFormFacts ReadForm() => new PdfPigPackageFormReader(Resolve, Count, limits).Read(document.Structure.Catalog.CatalogDictionary);
+        public bool QualifyVersionCatalog(Stream stream)
+        {
+            Count(0);
+            var reference = document.Structure.Trailer.Root;
+            var source = document.Structure.GetObject(reference);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new PdfPigNullActivationReader(stream, limits, () => Count(0), cancellationToken)
+                .CheckDictionary(reference, source, document.Structure.Catalog.CatalogDictionary);
+        }
         public string? ReadVersionName(IToken value)
         {
             if (value is NameToken name) return name.Data;
