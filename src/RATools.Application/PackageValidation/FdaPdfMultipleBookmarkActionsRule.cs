@@ -79,7 +79,7 @@ internal static class FdaPdfMultipleBookmarkActionsRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Only complete qualified current-PDF GoToR action chains are covered. Outline siblings are not actions. Unknown, cyclic, malformed or conflicting chains, other action/file/destination types and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "Complete qualified current-PDF GoToR chains and original-qualified URI/GoToR chains with direct absolute HTTP/HTTPS URI strings are covered. URI chains require original Catalog, complete outline tree and every independent action dictionary. Outline siblings are not actions. Unknown, cyclic, malformed or conflicting chains, other URI/action/file/destination forms and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);

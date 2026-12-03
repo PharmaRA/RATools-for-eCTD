@@ -16,6 +16,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
     private readonly HashSet<IndirectReference> _seen = [];
     private readonly List<PdfBookmarkFileTarget> _targets = [];
     private readonly List<PdfBookmarkActionCount> _actions = [];
+    private readonly List<PdfBookmarkActionCount> _uriActions = [];
     private readonly List<PdfExternalBookmark> _external = [];
     private readonly List<PdfInactiveBookmark> _inactive = [];
     private readonly List<PdfBookmarkZoom> _zooms = [];
@@ -42,12 +43,16 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             _seen.Add(rootReference.Data);
             if (qualifyNamedDictionary is not null) _namedTree.Add((rootReference, root));
             _complete = Children(root, rootReference, 0);
-            if (_complete && _targets.Any(target => target.HasQualifiedNamedDestination) && !QualifyNamedTree())
+            if (_complete && (_uriActions.Count > 0 || _targets.Any(target => target.HasQualifiedNamedDestination)))
+            {
+                if (QualifyNamedTree()) _actions.AddRange(_uriActions);
+                else
                 for (var index = 0; index < _targets.Count; index++)
                 {
                     Tick();
                     _targets[index] = _targets[index] with { HasQualifiedNamedDestination = false };
                 }
+            }
             return _complete ? _targets.ToArray() : [];
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or PackageInputChangedException))
@@ -99,10 +104,12 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             if (!HasAny(item, "A", "Dest", "AA", "SE", "First", "Last") &&
                 (!HasAny(item, "Count") || Get(item, "Count") is NumericToken { HasDecimalPlaces: false, Long: 0 }))
                 _inactive.Add(new($"outline[{_items}]"));
-            if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true,
+            var actionReader = new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true,
                 allowFileSpecification: true, resolveFileString: resolveFileString is null ? null : ResolveFileString,
-                resolveFileType: resolveFileType is null ? null : ResolveFileType).Read(item) is int count && count > 1)
-                _actions.Add(new($"outline[{_items}]/A", count));
+                resolveFileType: resolveFileType is null ? null : ResolveFileType,
+                qualifyUriAction: qualifyNamedCatalog is null ? null : qualifyNamedDictionary);
+            if (actionReader.Read(item) is int count && count > 1)
+                (actionReader.HasUriActions ? _uriActions : _actions).Add(new($"outline[{_items}]/A", count));
             if (!Children(item, current, depth + 1)) return false;
             var next = Get(item, "Next");
             if (next is null) return current.Data == end.Data;

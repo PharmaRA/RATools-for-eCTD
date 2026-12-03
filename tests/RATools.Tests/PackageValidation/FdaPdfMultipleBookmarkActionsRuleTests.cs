@@ -17,6 +17,144 @@ public sealed class FdaPdfMultipleBookmarkActionsRuleTests
     private const string RuleId = "FDA47-5103";
 
     [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    [InlineData(false, "/IsMap true")]
+    public async Task CompleteOriginalUriBookmarkChainReportsMultipleActions(bool array, string extra)
+    {
+        var result = await Run(await Fixture(UriChain(array, extra)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.True(facts.Basics.HasBookmarks);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("2", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("<< /S /GoToR /F (target.pdf) /D [0 /Fit] >>", "", 2)]
+    [InlineData("<< /Type /Action /S /URI /URI (http://example.test/second) /IsMap false >>", "", 2)]
+    [InlineData("<< /S /URI /URI (https://example.test/second) /Next [] >>", "", 2)]
+    [InlineData("<< /S /URI /URI <68747470733a2f2f6578616d706c652e746573742f> >>", "", 2)]
+    [InlineData("<< /S /URI /URI (https://example.test/second) >>", "<< /S /GoToR /F (target.pdf) /D [0 /Fit] /Next 10 0 R >>", 2)]
+    public async Task UriChainsComposeWithQualifiedOriginalRemoteActions(string tail, string first, int count)
+    {
+        var result = await Run(await Fixture(UriChain(tail: tail, first: first.Length == 0 ? null : first)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(count, Assert.Single(facts.MultipleBookmarkActions).Count);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("<< /S /URI >>")]
+    [InlineData("<< /S /URI /URI () >>")]
+    [InlineData("<< /S /URI /URI /Name >>")]
+    [InlineData("<< /S /URI /URI (relative/path) >>")]
+    [InlineData("<< /S /URI /URI (mailto:test@example.test) >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/has space) >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/%GG) >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /IsMap null >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Next null >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Next 9 0 R >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Next << /S /Unknown >> >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Next << /S /GoToR /F (target.pdf) /D [0 /Fit] >> >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Unknown true >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /URI (https://other.test/) >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /#55RI (https://other.test/) >>")]
+    public async Task UriUnknownOrAmbiguousChainTailCannotPublishPrefixCount(string tail)
+    {
+        var result = await Run(await Fixture(UriChain(tail: tail)));
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("/Next [10 0 R]", "", "", "")]
+    [InlineData("/S /URI", "", "", "")]
+    [InlineData("", "/A 9 0 R", "", "")]
+    [InlineData("", "/Dest [3 0 R /Fit]", "", "")]
+    [InlineData("", "", "/Outlines 7 0 R", "")]
+    [InlineData("", "", "", "/First 8 0 R")]
+    public async Task UriActionsRequireOriginalCompleteBookmarkIdentity(string extra, string item, string catalog, string root)
+    {
+        var result = await Run(await Fixture(UriChain(extra: extra, itemExtra: item, catalogExtra: catalog, rootExtra: root)));
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("false")]
+    [InlineData("cancel-false")]
+    [InlineData("io")]
+    [InlineData("changed")]
+    [InlineData("limit")]
+    public void UriOriginalActionCallbackIsDefaultClosedAndPreservesFailures(string scenario)
+    {
+        using var stream = new MemoryStream(UriChain());
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        IToken? Resolve(IToken? value) => value is IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data)?.Data : value;
+        var item = Assert.IsType<DictionaryToken>(document.Structure.GetObject(new(8, 0))!.Data);
+        var reader = new PdfPigPackageBookmarkActionReader(Resolve, new(), cancellation.Token, qualifyUriAction: scenario == "default" ? null : (_, _) =>
+        {
+            if (scenario == "cancel-false") cancellation.Cancel();
+            if (scenario == "io") throw new IOException("Original URI unavailable.");
+            if (scenario == "changed") throw new PackageInputChangedException("uri-fixture");
+            if (scenario == "limit") throw new PdfInspectionLimitException("Original URI budget.");
+            return false;
+        });
+        if (scenario == "cancel-false") Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(item));
+        else if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read(item));
+        else Assert.Null(reader.Read(item));
+    }
+
+    [Theory]
+    [InlineData(1, 64, 100)]
+    [InlineData(200, 0, 100)]
+    [InlineData(200, 64, 1)]
+    public void UriActionChainRemainsBounded(int work, int depth, int links)
+    {
+        using var stream = new MemoryStream(UriChain());
+        using var document = PdfDocument.Open(stream);
+        var item = Assert.IsType<DictionaryToken>(document.Structure.GetObject(new(8, 0))!.Data);
+        var reader = new PdfPigPackageBookmarkActionReader(value => value is IndirectReferenceToken reference
+            ? document.Structure.GetObject(reference.Data)?.Data : value,
+            new() { MaxPdfObjects = work, MaxPdfDepth = depth, MaxPdfLinks = links }, CancellationToken.None,
+            qualifyUriAction: (_, _) => true);
+        Assert.Null(reader.Read(item));
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task UriFindingBudgetCancellationAndPartialCoverageRemainQualified(int allowance, CheckStatus expected)
+    {
+        var fixture = await Fixture(UriChain());
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfMultipleBookmarkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, allowance); Assert.Equal(expected, run.Finish(true)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfMultipleBookmarkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    private static byte[] UriChain(bool array = false, string extra = "", string? tail = null,
+        string itemExtra = "", string catalogExtra = "", string rootExtra = "", string? first = null) => PdfPigPackageInspectorTests.Build(
+        "/Dest [3 0 R /Fit]", "/Outlines 7 0 R " + catalogExtra,
+        "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 " + rootExtra + " >>",
+        "<< /Title (web actions) /Parent 7 0 R /A 9 0 R " + itemExtra + " >>",
+        first ?? "<< /S /URI /URI (https://example.test/first) /Next " + (array ? "[10 0 R]" : "10 0 R") + " " + extra + " >>",
+        tail ?? "<< /S /URI /URI (https://example.test/second) >>");
+
+    [Theory]
     [InlineData("dictionary", true, false)]
     [InlineData("dictionary", false, true)]
     [InlineData("array", true, true)]

@@ -8,22 +8,35 @@ namespace RATools.Infrastructure.PackageValidation;
 internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
     bool allowXyz = false, bool allowAxisFit = false, bool allowBoxFit = false, bool allowFileSpecification = false,
     Func<IndirectReferenceToken, IToken?>? resolveFileString = null,
-    Func<IndirectReferenceToken, IToken?>? resolveFileType = null)
+    Func<IndirectReferenceToken, IToken?>? resolveFileType = null,
+    Func<IndirectReferenceToken, DictionaryToken, bool>? qualifyUriAction = null)
 {
     private readonly HashSet<IndirectReference> _activeReferences = [];
     private readonly HashSet<DictionaryToken> _activeDictionaries = new(ReferenceEqualityComparer.Instance);
     private int _work = limits.MaxPdfObjects;
     private int _count;
+    private readonly List<(IndirectReferenceToken? Reference, DictionaryToken Dictionary)> _originalActions = [];
+    internal bool HasUriActions { get; private set; }
 
     internal int? Read(DictionaryToken item)
     {
         try
         {
             if (Has(item, "Dest") || Has(item, "AA") || Get(item, "A") is not { } action || !Walk(action, 0)) return null;
+            if (HasUriActions)
+                foreach (var original in _originalActions)
+                {
+                    Tick();
+                    if (original.Reference is null || qualifyUriAction is null) return null;
+                    var qualified = qualifyUriAction(original.Reference, original.Dictionary);
+                    token.ThrowIfCancellationRequested();
+                    if (!qualified) return null;
+                }
             return _count;
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or PackageInputChangedException))
         {
+            token.ThrowIfCancellationRequested();
             return null;
         }
     }
@@ -38,8 +51,29 @@ internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> r
         {
             if (Resolve(raw) is not DictionaryToken dictionary || !_activeDictionaries.Add(dictionary)) return false;
             action = dictionary;
-            if (++_count > limits.MaxPdfLinks || Name(Get(action, "S")) != "GoToR" ||
+            if (++_count > limits.MaxPdfLinks ||
                 Has(action, "Type") && Name(Get(action, "Type")) != "Action") return false;
+            if (qualifyUriAction is not null) _originalActions.Add((reference, action));
+            var subtype = Name(Get(action, "S"));
+            if (subtype == "URI")
+            {
+                if (qualifyUriAction is null || Get(action, "S") is not NameToken { Data: "URI" } ||
+                    Has(action, "Type") && Get(action, "Type") is not NameToken { Data: "Action" } ||
+                    Has(action, "IsMap") && Get(action, "IsMap") is not BooleanToken) return false;
+                foreach (var key in action.Data.Keys)
+                {
+                    Tick();
+                    if (key is not ("Type" or "S" or "URI" or "IsMap" or "Next")) return false;
+                }
+                var uri = Text(Get(action, "URI"));
+                if (string.IsNullOrEmpty(uri) || uri.Any(character => character is <= ' ' or > '~') ||
+                    !Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !parsed.IsWellFormedOriginalString() || parsed.Scheme is not ("http" or "https") ||
+                    string.IsNullOrEmpty(parsed.Host)) return false;
+                HasUriActions = true;
+            }
+            else
+            {
+            if (subtype != "GoToR") return false;
             var fileToken = Resolve(Get(action, "F"));
             string? file;
             if (fileToken is DictionaryToken specification)
@@ -101,6 +135,7 @@ internal sealed class PdfPigPackageBookmarkActionReader(Func<IToken?, IToken?> r
                 else return false;
             }
             else if (string.IsNullOrEmpty(Text(destination)) && destination is not NameToken { Data.Length: > 0 }) return false;
+            }
             if (Get(action, "Next") is not { } next) return true;
             if (Resolve(next) is ArrayToken actions)
             {
