@@ -91,6 +91,7 @@ internal static class FdaStfDuplicateCategoryRule
             }
             if (!unique || identifiers != 1 || identifier is null) { incomplete = true; continue; }
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            var species = new HashSet<string>(StringComparer.Ordinal);
             foreach (var category in children.GetValueOrDefault(identifier.NodePath) ?? [])
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -110,18 +111,33 @@ internal static class FdaStfDuplicateCategoryRule
                     _ => null
                 };
                 if (realm is null || infoType.Value != realm) { incomplete = true; continue; }
-                if (seen.Add(name)) continue;
+                if (name == "species")
+                {
+                    if (category.Children.Count != 0 || children.ContainsKey(category.NodePath) || category.Text.Length == 0 ||
+                        char.IsWhiteSpace(category.Text[0]) || char.IsWhiteSpace(category.Text[^1]))
+                    { incomplete = true; continue; }
+                    var completeText = true;
+                    foreach (var character in category.Text)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (work-- <= 0) { completeText = false; break; }
+                    }
+                    if (!completeText) { incomplete = true; break; }
+                    if (species.Add(category.Text)) continue;
+                }
+                else if (seen.Add(name)) continue;
                 if (remaining <= 0) { incomplete = true; continue; }
                 remaining--;
                 findings.Add(new(RuleId, CheckStatus.Fail, rule.Severity, RuleId,
-                    "A known STF study category is declared more than once in this document.",
+                    name == "species" ? "The same species value is declared more than once in this STF study identifier." :
+                        "A known STF study category is declared more than once in this document.",
                     category.Location with { FieldPath = "@name", Line = attribute.Line, Column = attribute.Column,
                         Files = [new(target.SourceId, document.LogicalPath)] },
-                    Expected: "One " + name + " category for realm " + realm, Actual: name));
+                    Expected: name == "species" ? "One declaration per distinct species value" : "One " + name + " category for realm " + realm, Actual: name));
             }
         }
         yield return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : CheckStatus.Pass,
-            "Checked duplicate known study-identifier categories within each target STF, including separately qualified regional-misclassification observations. Unknown realms/categories and other business-attribute scopes remain unqualified; file-tags and properties are not treated as study categories.", findings);
+            "Checked duplicate known study-identifier categories within each target STF, including separately qualified regional-misclassification observations. Distinct complete species values are permitted by the STF 2.6.1 correction example; repeated exact values are duplicates. Empty, padded or structurally ambiguous species values remain unknown, without normalization. Unknown realms/categories and other business-attribute scopes remain unqualified; file-tags and properties are not treated as study categories.", findings);
 
         bool QualifiedRecovery(ParsedStudyTaggingFile document)
         {

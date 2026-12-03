@@ -42,6 +42,15 @@ public sealed class FdaStfDuplicateCategoryBindingTests
     [InlineData("unknown-after-fail", CheckStatus.Fail)]
     [InlineData("unread-after-fail", CheckStatus.Fail)]
     [InlineData("single", CheckStatus.Pass)]
+    [InlineData("species-distinct", CheckStatus.Pass)]
+    [InlineData("species-empty", CheckStatus.NotEvaluated)]
+    [InlineData("species-space", CheckStatus.NotEvaluated)]
+    [InlineData("species-leading", CheckStatus.NotEvaluated)]
+    [InlineData("species-trailing", CheckStatus.NotEvaluated)]
+    [InlineData("species-child", CheckStatus.NotEvaluated)]
+    [InlineData("species-unknown-before-duplicate", CheckStatus.Fail)]
+    [InlineData("species-unknown-after-duplicate", CheckStatus.Fail)]
+    [InlineData("species-limited-text", CheckStatus.NotEvaluated)]
     public async Task DuplicateCategoriesRequireUniqueCurrentBoundFacts(string scenario, CheckStatus expected)
     {
         var fixture = await Fixture(scenario);
@@ -121,8 +130,8 @@ public sealed class FdaStfDuplicateCategoryBindingTests
     }
 
     [Theory]
-    [InlineData(15, CheckStatus.NotEvaluated)]
-    [InlineData(16, CheckStatus.Fail)]
+    [InlineData(21, CheckStatus.NotEvaluated)]
+    [InlineData(22, CheckStatus.Fail)]
     public async Task RecoveryQualificationSharesCategoryWorkBudget(int maximumNodes, CheckStatus expected)
     {
         var fixture = await RecoveryFixture("valid", maximumNodes: maximumNodes);
@@ -190,7 +199,7 @@ public sealed class FdaStfDuplicateCategoryBindingTests
     private static async Task<FixtureData> Fixture(string scenario)
     {
         var context = await Context.Value;
-        var input = new Input(new() { MaxXmlNodes = scenario switch { "budget" => 1, "budget-short" => 12, "budget-exact" => 13, _ => 500000 } });
+        var input = new Input(new() { MaxXmlNodes = scenario switch { "budget" => 1, "budget-short" => 18, "budget-exact" => 19, "species-limited-text" => 30, _ => 500000 } });
         const string path = "0001/m4/study/stf.xml";
         var elements = new List<ParsedXmlElement>
         {
@@ -200,6 +209,29 @@ public sealed class FdaStfDuplicateCategoryBindingTests
             Element("/study/id/category2", "/study/id", "category", attributes: [new("name", "name", "", "species", false, 4, 1, "species"), new("info-type", "info-type", "", "ich", false, 4, 10, "ich")])
         };
         if (scenario == "duplicate-element") elements[3] = elements[2];
+        if (scenario.StartsWith("species-", StringComparison.Ordinal))
+        {
+            var value = scenario switch
+            {
+                "species-distinct" => "mouse",
+                "species-empty" => "",
+                "species-space" => " ",
+                "species-leading" => " rat",
+                "species-trailing" => "rat ",
+                "species-limited-text" => new string('a', 100),
+                _ => "rat"
+            };
+            var category = elements[3];
+            elements[3] = new(category.NodePath, category.ParentPath, category.Name, category.LocalName, category.NamespaceUri,
+                category.Attributes.Values, scenario == "species-child" ? [category.NodePath + "/nested"] : [], value, category.Location);
+            if (scenario is "species-unknown-before-duplicate" or "species-unknown-after-duplicate")
+            {
+                var unknown = new ParsedXmlElement("/study/id/unknown", category.ParentPath, category.Name, category.LocalName,
+                    category.NamespaceUri, category.Attributes.Values, [], "", category.Location with { NodePath = "/study/id/unknown" });
+                if (scenario == "species-unknown-before-duplicate") elements.Insert(2, unknown);
+                else elements.Add(unknown);
+            }
+        }
         if (scenario == "single") elements.RemoveAt(3);
         if (scenario == "missing-identifier") elements.RemoveAt(1);
         if (scenario == "duplicate-identifier") elements.Add(Element("/study/id2", "/study", "study-identifier"));

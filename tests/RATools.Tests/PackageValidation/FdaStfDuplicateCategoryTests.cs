@@ -8,8 +8,39 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaStfDuplicateCategoryTests
 {
     [Theory]
+    [InlineData(false, "mouse", "dog")]
+    [InlineData(false, "dog", "mouse")]
+    [InlineData(true, "mouse", "dog")]
+    [InlineData(true, "dog", "mouse")]
+    public async Task OfficialMultiSpeciesExampleDoesNotProveDuplicateCategory(bool recovered, string first, string second)
+    {
+        var categories = Category("species", "ich", first) + Category("species", "ich", second);
+        var result = recovered ? await InspectRecovered(categories) : await Inspect(categories);
+        var stfs = Assert.Single(result.Lifecycle.XmlInspections).StudyTaggingFiles;
+        var document = Assert.Single(recovered ? stfs.RegionalMisclassificationCandidates : stfs.Documents);
+        Assert.True(document.ReadComplete);
+        Assert.Equal(CheckStatus.Pass, document.DtdStatus);
+        Assert.Equal(recovered ? CheckStatus.NotEvaluated : CheckStatus.Pass, Check(result).Status);
+        Assert.Empty(Check(result).Findings);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == "FDA47-1362").CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RepeatedSpeciesAfterDistinctSpeciesIsLocatedAtActualDuplicate(bool recovered)
+    {
+        var categories = Category("species", "ich", "mouse") + Category("species", "ich", "dog") + Category("species", "ich", "mouse");
+        var result = recovered ? await InspectRecovered(categories) : await Inspect(categories);
+        Assert.Equal(CheckStatus.Fail, Check(result).Status);
+        var finding = Assert.Single(Check(result).Findings);
+        Assert.Contains("category[3]", finding.Location.NodePath, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("species", "ich", "rat", "rat", CheckStatus.Fail)]
-    [InlineData("species", "ich", "rat", "mouse", CheckStatus.Fail)]
+    [InlineData("species", "ich", "rat", "mouse", CheckStatus.NotEvaluated)]
     [InlineData("duration", "us", "short", "long", CheckStatus.Fail)]
     [InlineData("species", "ich", "rat", null, CheckStatus.NotEvaluated)]
     public async Task RecoveredStudyRetainsKnownDuplicateCategories(string name, string realm, string first, string? second, CheckStatus expected)
@@ -23,8 +54,8 @@ public sealed class FdaStfDuplicateCategoryTests
         Assert.Contains("stf-dtd", recovered.ResolvedAssets);
         Assert.Equal("study", Assert.Single(recovered.Elements, e => e.ParentPath is null).LocalName);
         Assert.Equal(expected, Check(result).Status);
-        Assert.Equal(second is null ? 0 : 1, Check(result).Findings.Count);
-        if (second is not null)
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, Check(result).Findings.Count);
+        if (expected == CheckStatus.Fail)
         {
             var finding = Assert.Single(Check(result).Findings);
             Assert.Equal(recovered.LogicalPath, finding.Location.LogicalPath);
@@ -36,7 +67,7 @@ public sealed class FdaStfDuplicateCategoryTests
     [Theory]
     [InlineData("type-of-control", "ich", "placebo", "placebo")]
     [InlineData("type-of-control", "ich", "placebo", "external")]
-    [InlineData("species", "ich", "rat", "mouse")]
+    [InlineData("species", "ich", "rat", "rat")]
     [InlineData("route-of-admin", "ich", "oral", "intravenous")]
     [InlineData("duration", "us", "short", "long")]
     public async Task RepeatedKnownCategoryIsLocatedAtSecondOccurrence(string name, string realm, string first, string second)
@@ -118,7 +149,7 @@ public sealed class FdaStfDuplicateCategoryTests
     [Fact]
     public async Task KnownDuplicateSurvivesOtherIncompleteDocument()
     {
-        var result = await Inspect(Category("species", "ich", "rat") + Category("species", "ich", "mouse"), afterSource: root =>
+        var result = await Inspect(Category("species", "ich", "rat") + Category("species", "ich", "rat"), afterSource: root =>
             File.WriteAllText(Path.Combine(root, "0001/m4/study/stf-z.xml"), "<!DOCTYPE ectd:study SYSTEM '../../util/dtd/ich-stf-v2-2.dtd'><ectd:study"));
         Assert.False(Assert.Single(result.Lifecycle.XmlInspections).StudyTaggingFiles.InventoryComplete);
         Assert.Equal(CheckStatus.Fail, Check(result).Status);
