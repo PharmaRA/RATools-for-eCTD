@@ -8,7 +8,7 @@ internal static class FdaPdfHyperlinkPageRule
     internal const string RuleId = "FDA47-5202";
     internal sealed class Inspection
     {
-        private sealed record Hyperlink(string Source, string ObjectPath, string Target, long Index);
+        private sealed record Hyperlink(string Source, string ObjectPath, string Target, long Index, bool Named = false);
         private readonly PackageDeliveryInput _input;
         private readonly CancellationToken _token;
         private readonly Action<RuleCheckResult>? _progress;
@@ -16,6 +16,7 @@ internal static class FdaPdfHyperlinkPageRule
         private readonly HashSet<string> _current = new(StringComparer.Ordinal);
         private readonly HashSet<string> _observed = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _pageCounts = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _noNamedDestinations = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<Hyperlink>> _pending = new(StringComparer.Ordinal);
         private readonly List<ValidationFinding> _findings = [];
         private readonly ValidationRuleDescriptor? _rule;
@@ -68,9 +69,21 @@ internal static class FdaPdfHyperlinkPageRule
                     foreach (var link in waiting)
                     {
                         _token.ThrowIfCancellationRequested(); if (_work-- <= 0) return;
-                        if (link.Index < count) continue;
+                        if (link.Named || link.Index < count) continue;
                         if (remaining <= 0) return;
                         Publish(link, count); remaining--;
+                    }
+            }
+            if (facts.HasNoNamedDestinations && facts.Destinations.Count == 0)
+            {
+                _noNamedDestinations.Add(document.LogicalPath);
+                if (_pending.TryGetValue(document.LogicalPath, out var waiting))
+                    foreach (var link in waiting)
+                    {
+                        _token.ThrowIfCancellationRequested(); if (_work-- <= 0) return;
+                        if (!link.Named) continue;
+                        if (remaining <= 0) return;
+                        PublishMissingName(link); remaining--;
                     }
             }
             if (!_current.Contains(document.LogicalPath) || facts.QualifiedPageCount != facts.Basics.PageCount) return;
@@ -85,7 +98,8 @@ internal static class FdaPdfHyperlinkPageRule
             {
                 _token.ThrowIfCancellationRequested();
                 if (_work-- <= 0 || ++_links > _input.Packages.Target.Limits.MaxPdfLinks) return;
-                if (link.ZeroBasedPageIndex is not { } index || index < 0 || string.IsNullOrWhiteSpace(link.ObjectPath) ||
+                var named = link.HasQualifiedNamedDestination;
+                if ((named ? link.ZeroBasedPageIndex is not null : link.ZeroBasedPageIndex is null or < 0) || string.IsNullOrWhiteSpace(link.ObjectPath) ||
                     paths[link.ObjectPath] != 1 || string.IsNullOrWhiteSpace(link.FileSpecification) || link.PageNumber < 1 || link.PageNumber > facts.QualifiedPageCount) continue;
                 var file = link.FileSpecification;
                 if (file.Contains('\\') || file.StartsWith('/') || file.Contains(':')) continue;
@@ -97,8 +111,14 @@ internal static class FdaPdfHyperlinkPageRule
                 }
                 catch (ArgumentException) { continue; }
                 if (target is null || !_expected.ContainsKey(target) || string.CompareOrdinal(target.Split('/')[0], _input.Packages.Target.Manifest.SequenceNumber) > 0) continue;
-                var pending = new Hyperlink(document.LogicalPath, link.ObjectPath, target, index);
-                if (_pageCounts.TryGetValue(target, out var count))
+                var index = link.ZeroBasedPageIndex ?? 0;
+                var pending = new Hyperlink(document.LogicalPath, link.ObjectPath, target, index, named);
+                if (named && _noNamedDestinations.Contains(target))
+                {
+                    if (remaining <= 0) return;
+                    PublishMissingName(pending); remaining--;
+                }
+                else if (!named && _pageCounts.TryGetValue(target, out var count))
                 {
                     if (index < count) continue;
                     if (remaining <= 0) return;
@@ -110,6 +130,19 @@ internal static class FdaPdfHyperlinkPageRule
                     waiting.Add(pending);
                 }
             }
+        }
+
+        private void PublishMissingName(Hyperlink link)
+        {
+            var targetCapture = _input.Packages.Sequences[link.Target.Split('/')[0]];
+            _findings.Add(new(RuleId, CheckStatus.Fail, _rule!.Severity, RuleId,
+                "A qualified named remote hyperlink targets a PDF whose original Catalog has neither Dests nor Names.",
+                new(_input.Packages.Target.Manifest.SequenceNumber, link.Source, FieldPath: link.ObjectPath + "; named-destination",
+                    Files: [new(_input.Packages.Target.SourceId, link.Source), new(targetCapture.SourceId, link.Target)]),
+                "A target named-destination container", link.Target + "; no named-destination containers",
+                "Corrective action may be necessary and you will be contacted if it is necessary. Ensure that documents in future submissions do not have links pointing to non-existent pages or named destinations."));
+            _progress?.Invoke(new(RuleId, CheckStatus.Fail, "A missing named hyperlink destination is established; other destinations may remain unknown.", _findings.ToArray()));
+            _token.ThrowIfCancellationRequested();
         }
 
         private void Publish(Hyperlink link, int count)
@@ -131,7 +164,7 @@ internal static class FdaPdfHyperlinkPageRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _current.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Only qualified current page-Link GoToR Fit/XYZ indexes and complete independently capture-bound target page trees are covered. Named destinations, internal hyperlinks, other modes/actions, annotation variants, missing/unreadable targets, unselected history and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "Qualified current page-Link GoToR indexes use complete independently capture-bound target page trees. Original-qualified named links can fail when the independently captured target Catalog has neither Dests nor Names. Source Catalog, page tree, annotation and action need original identity and unique keys. Existing destination containers, other named representations, internal hyperlinks, other actions, annotation variants, missing/unreadable targets, unselected history and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);

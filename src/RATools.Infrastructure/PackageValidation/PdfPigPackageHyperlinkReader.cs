@@ -9,7 +9,9 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
     Func<IndirectReferenceToken, IToken?>? resolveFileString = null,
     Func<IndirectReferenceToken, IToken?>? resolveStructureIndex = null,
     Func<IndirectReferenceToken, IToken?>? resolveFileType = null,
-    Func<IndirectReferenceToken, bool>? confirmNullActivation = null)
+    Func<IndirectReferenceToken, bool>? confirmNullActivation = null,
+    Func<IndirectReferenceToken, DictionaryToken, bool>? qualifyNamedDictionary = null,
+    Func<bool>? qualifyNamedPages = null)
 {
     private int _work = limits.MaxPdfObjects;
     internal IReadOnlyList<PdfHyperlinkActionCount> MultipleActions { get; private set; } = [];
@@ -110,7 +112,26 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         }
                         else specification = Text(file);
                         if (string.IsNullOrWhiteSpace(specification) || specification.Any(character => character is < ' ' or > '~')) continue;
-                        candidates.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A/F", pageIndex + 1, specification, pageTarget)));
+                        var named = false;
+                        if (pageTarget is null && qualifyNamedDictionary is not null && qualifyNamedPages is not null &&
+                            Get(annotation, "A") is IndirectReferenceToken actionReference &&
+                            Get(annotation, "Subtype") is NameToken { Data: "Link" } &&
+                            (!Has(annotation, "Type") || Get(annotation, "Type") is NameToken { Data: "Annot" }) &&
+                            Get(action, "D") is NameToken or StringToken or HexToken && Get(action, "F") is StringToken or HexToken &&
+                            Get(action, "S") is NameToken { Data: "GoToR" } &&
+                            (!Has(action, "Type") || Get(action, "Type") is NameToken { Data: "Action" }))
+                        {
+                            Tick();
+                            var annotationQualified = qualifyNamedDictionary(reference, annotation);
+                            token.ThrowIfCancellationRequested();
+                            if (annotationQualified)
+                            {
+                                Tick();
+                                named = qualifyNamedDictionary(actionReference, action);
+                                token.ThrowIfCancellationRequested();
+                            }
+                        }
+                        candidates.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A/F", pageIndex + 1, specification, pageTarget, named)));
                     }
                     catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
                     {
@@ -120,6 +141,18 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                 }
             }
             token.ThrowIfCancellationRequested();
+            if (candidates.Any(candidate => candidate.Target.HasQualifiedNamedDestination))
+            {
+                Tick();
+                var qualified = qualifyNamedPages is not null && qualifyNamedPages();
+                token.ThrowIfCancellationRequested();
+                if (!qualified)
+                    for (var index = 0; index < candidates.Count; index++)
+                    {
+                        Tick();
+                        candidates[index] = (candidates[index].Reference, candidates[index].Target with { HasQualifiedNamedDestination = false });
+                    }
+            }
             var files = candidates.Where(candidate => references[candidate.Reference] == 1).Select(candidate => candidate.Target).ToArray();
             MultipleActions = actions.Where(action => references[action.Reference] == 1).Select(action => action.Count).ToArray();
             ExternalHyperlinks = external.Where(link => references[link.Reference] == 1).Select(link => link.Link).ToArray();

@@ -14,6 +14,162 @@ public sealed class FdaPdfHyperlinkPageRuleTests
     private const string RuleId = "FDA47-5202";
 
     [Theory]
+    [InlineData("/Missing", false, false)]
+    [InlineData("(Missing)", true, false)]
+    [InlineData("<4d697373696e67>", false, true)]
+    [InlineData("/Missing", true, true)]
+    public async Task NamedLinkFailsWhenTargetHasNoDestinationContainers(string destination, bool targetFirst, bool history)
+    {
+        var fixture = await Fixture(destination, "valid", targetFirst, history, separateAction: true);
+        var result = await Run(fixture);
+        var source = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Source).Facts!;
+        var target = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Target).Facts!;
+        Assert.Null(source.Basics.ParseError); Assert.Null(target.Basics.ParseError);
+        Assert.Equal(1, source.QualifiedPageCount);
+        Assert.True(target.HasNoNamedDestinations);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.True(Assert.Single(source.HyperlinkFiles).HasQualifiedNamedDestination);
+    }
+
+    [Theory]
+    [InlineData("/Dests << >>")]
+    [InlineData("/Dests null")]
+    [InlineData("/Names << >>")]
+    [InlineData("/Names null")]
+    [InlineData("/Names 99 0 R")]
+    [InlineData("/Dests << /Missing [3 0 R /Fit] >>")]
+    [InlineData("/Pages 2 0 R")]
+    public async Task NamedLinkDoesNotGuessExistingOrAmbiguousContainers(string targetCatalog)
+    {
+        var fixture = await Fixture("(Missing)", "valid", separateAction: true, targetCatalog: targetCatalog);
+        var result = await Run(fixture);
+        Assert.False(Assert.Single(result.Documents, item => item.LogicalPath == fixture.Target).Facts!.HasNoNamedDestinations);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("/Pages 2 0 R", "", "", "", "")]
+    [InlineData("", "/Kids [3 0 R]", "", "", "")]
+    [InlineData("", "/Count 1", "", "", "")]
+    [InlineData("", "", "/Annots [6 0 R]", "", "")]
+    [InlineData("", "", "/Parent 2 0 R", "", "")]
+    [InlineData("", "", "", "/A 7 0 R", "")]
+    [InlineData("", "", "", "/Subtype /Link", "")]
+    [InlineData("", "", "", "/AA null", "")]
+    [InlineData("", "", "", "", "/D (Other)")]
+    [InlineData("", "", "", "", "/F (other.pdf)")]
+    [InlineData("", "", "", "", "/S /GoToR")]
+    [InlineData("", "", "", "", "/Next null")]
+    public async Task NamedLinkRequiresOriginalUniquePageAndActionIdentity(string catalog, string root, string page, string annotation, string action)
+    {
+        var fixture = await Fixture("(Missing)", "valid", separateAction: true, sourceCatalog: catalog, rootExtra: root,
+            pageExtra: page, annotationExtra: annotation, actionExtra: action);
+        var result = await Run(fixture);
+        Assert.Null(Assert.Single(result.Documents, item => item.LogicalPath == fixture.Source).Facts!.Basics.ParseError);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("broken")]
+    [InlineData("unselected-history")]
+    [InlineData("wrong-literal")]
+    public async Task NamedLinkRequiresAvailableCapturedTarget(string scenario)
+    {
+        var result = await Run(await Fixture("(Missing)", scenario, separateAction: true));
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("()")]
+    [InlineData("<>")]
+    [InlineData("null")]
+    [InlineData("7 0 R")]
+    public async Task NamedLinkRequiresDirectNonemptyDestination(string destination)
+    {
+        var result = await Run(await Fixture(destination, "valid", separateAction: true));
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NamedLinkRetainsAllowanceCancellationAndReport(bool targetFirst)
+    {
+        var fixture = await Fixture("(Missing)", "valid", targetFirst, separateAction: true);
+        var documents = (await Run(fixture)).Documents.OrderBy(item => item.LogicalPath, StringComparer.Ordinal).ToArray();
+        foreach (var allowance in new[] { 0, 1 })
+        {
+            var run = new FdaPdfHyperlinkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            foreach (var document in documents) run.Observe(document, allowance - run.FindingCount);
+            Assert.Equal(allowance == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        }
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfHyperlinkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => { foreach (var document in documents) cancelled.Observe(document, 1); });
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("cancel-false")]
+    [InlineData("changed")]
+    [InlineData("io")]
+    public void OriginalPageTreeCallbackPreservesFailureBoundaries(string scenario)
+    {
+        using var stream = new MemoryStream(NamedSource("<< /S /GoToR /F (target.pdf) /D (Missing) >>"));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigPackagePageTreeReader(value => value is UglyToad.PdfPig.Tokens.IndirectReferenceToken reference
+            ? document.Structure.GetObject(reference.Data)?.Data : value, new(), cancellation.Token, (_, _) =>
+            {
+                if (scenario == "cancel-false") cancellation.Cancel();
+                if (scenario == "changed") throw new PackageInputChangedException("original-page-fixture");
+                if (scenario == "io") throw new IOException("Original page unavailable.");
+                return false;
+            });
+        if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Catalog.CatalogDictionary, 1));
+        else if (scenario == "cancel-false") Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Catalog.CatalogDictionary, 1));
+        else Assert.Null(reader.Read(document.Structure.Catalog.CatalogDictionary, 1));
+    }
+
+    [Theory]
+    [InlineData("source-hash")]
+    [InlineData("target-hash")]
+    [InlineData("target-legacy")]
+    [InlineData("target-conflicting-destinations")]
+    [InlineData("source-conflicting-index")]
+    [InlineData("source-page-count")]
+    public async Task NamedLinkRequiresConsistentCapturedFacts(string scenario)
+    {
+        var fixture = await Fixture("(Missing)", "valid", separateAction: true);
+        var documents = (await Run(fixture)).Documents;
+        var source = Assert.Single(documents, item => item.LogicalPath == fixture.Source);
+        var target = Assert.Single(documents, item => item.LogicalPath == fixture.Target);
+        if (scenario == "source-hash") source = source with { CapturedSha256 = new string('0', 64) };
+        if (scenario == "target-hash") target = target with { CapturedSha256 = new string('0', 64) };
+        if (scenario is "target-legacy" or "target-conflicting-destinations")
+            target = target with { Facts = new PackagePdfFacts(target.Facts!.Basics, [],
+                scenario == "target-conflicting-destinations" ? [new("Present", 1)] : [], true, true,
+                contentProcessing: scenario == "target-legacy" ? PdfContentProcessingStatus.Unknown : PdfContentProcessingStatus.Processed,
+                hasNoNamedDestinations: true) };
+        if (scenario is "source-conflicting-index" or "source-page-count")
+            source = source with { Facts = new PackagePdfFacts(source.Facts!.Basics, [], [], true, true,
+                contentProcessing: PdfContentProcessingStatus.Processed,
+                qualifiedPageCount: scenario == "source-page-count" ? null : source.Facts.QualifiedPageCount,
+                hyperlinkFiles: [Assert.Single(source.Facts.HyperlinkFiles) with { ZeroBasedPageIndex = scenario == "source-conflicting-index" ? 1 : null }]) };
+        var run = new FdaPdfHyperlinkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(source, 10); run.Observe(target, 10);
+        Assert.Equal(CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+    }
+
+    [Theory]
     [InlineData("valid", false, false, CheckStatus.Fail)]
     [InlineData("valid", true, false, CheckStatus.Fail)]
     [InlineData("valid", false, true, CheckStatus.Fail)]
@@ -421,7 +577,8 @@ public sealed class FdaPdfHyperlinkPageRuleTests
         Assert.Equal(0, run.FindingCount);
     }
     private sealed record FixtureData(PackageDeliveryInput Input, PackageFileInspection Files, PackageStandardsContext Context, string Source, string Target);
-    private static async Task<FixtureData> Fixture(string destination, string scenario, bool targetFirst = false, bool history = false, string? date = "2026-11-26", PackageReadLimits? limits = null, bool missingSource = false, bool nonvolatile = false)
+    private static async Task<FixtureData> Fixture(string destination, string scenario, bool targetFirst = false, bool history = false, string? date = "2026-11-26", PackageReadLimits? limits = null, bool missingSource = false, bool nonvolatile = false, bool separateAction = false,
+        string targetCatalog = "", string sourceCatalog = "", string rootExtra = "", string pageExtra = "", string annotationExtra = "", string actionExtra = "")
     {
         var snapshot = await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(), new FdaEctd322StandardsProfileProvider()).CaptureAsync("us-fda-ectd-3.2.2");
         if (missingSource)
@@ -436,10 +593,12 @@ public sealed class FdaPdfHyperlinkPageRuleTests
         var target = (history || scenario == "unselected-history" ? "0000/" : "0001/") + "b-target.pdf";
         var file = (history || scenario == "unselected-history" ? "../0000/" : "") + (scenario == "wrong-literal" ? "b%2Dtarget.pdf" : "b-target.pdf");
         var fileSpecification = nonvolatile ? "<< /F (" + file + ") /V false >>" : "(" + file + ")";
-        var action = "<< /S /GoToR /F " + fileSpecification + " /D " + destination + " >>";
-        var sourceBytes = scenario == "bookmark" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/Outlines 7 0 R", "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>", "<< /Title (target) /Parent 7 0 R /A " + action + " >>") :
+        var action = "<< /S /GoToR /F " + fileSpecification + " /D " + destination + " " + actionExtra + " >>";
+        var sourceBytes = separateAction ? NamedSource(action, sourceCatalog, rootExtra, pageExtra, annotationExtra) :
+            scenario == "bookmark" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/Outlines 7 0 R", "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>", "<< /Title (target) /Parent 7 0 R /A " + action + " >>") :
             scenario == "open-action" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/OpenAction " + action) : PdfPigPackageInspectorTests.Build("/A " + action);
-        var targetBytes = scenario == "broken" ? "not a PDF"u8.ToArray() : Target(scenario);
+        var targetBytes = scenario == "broken" ? "not a PDF"u8.ToArray() : targetCatalog.Length > 0 ?
+            PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", targetCatalog) : Target(scenario);
         var additions = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         if (scenario != "no-pdf") additions[source] = sourceBytes;
         if (!history && scenario is not ("missing" or "unselected-history" or "no-pdf")) additions[target] = targetBytes;
@@ -459,6 +618,31 @@ public sealed class FdaPdfHyperlinkPageRuleTests
         if (scenario == "count-mismatch") text = text.Replace("/Count 1", "/Count 2", StringComparison.Ordinal);
         if (scenario == "wrong-parent") text = text.Replace("/Parent 2 0 R", "/Parent 1 0 R", StringComparison.Ordinal);
         return System.Text.Encoding.ASCII.GetBytes(text);
+    }
+
+    private static byte[] NamedSource(string action, string catalog = "", string root = "", string page = "", string annotation = "")
+    {
+        var objects = new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R " + catalog + " >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 " + root + " >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R /Annots [6 0 R] " + page + " >>",
+            "<< /Length 3 >>\nstream\nq Q\nendstream",
+            "null",
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 100 100] /A 7 0 R " + annotation + " >>",
+            action
+        };
+        var text = new System.Text.StringBuilder("%PDF-1.4\n"); var offsets = new List<int>();
+        for (var index = 0; index < objects.Length; index++)
+        {
+            offsets.Add(System.Text.Encoding.ASCII.GetByteCount(text.ToString()));
+            text.Append(index + 1).Append(" 0 obj\n").Append(objects[index]).Append("\nendobj\n");
+        }
+        var xref = System.Text.Encoding.ASCII.GetByteCount(text.ToString());
+        text.Append("xref\n0 ").Append(objects.Length + 1).Append("\n0000000000 65535 f \n");
+        foreach (var offset in offsets) text.Append(offset.ToString("D10", CultureInfo.InvariantCulture)).Append(" 00000 n \n");
+        text.Append("trailer\n<< /Size ").Append(objects.Length + 1).Append(" /Root 1 0 R >>\nstartxref\n").Append(xref).Append("\n%%EOF\n");
+        return System.Text.Encoding.ASCII.GetBytes(text.ToString());
     }
 
     private sealed class Capture : ICapturedPackageInput

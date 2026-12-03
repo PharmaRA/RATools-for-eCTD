@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v94";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v95";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -252,6 +252,23 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
             {
                 Count(0);
                 return nullActivation.Check(reference.Data, document.Structure.GetObject(reference.Data));
+            }, qualifyNamedDictionary: (reference, expected) =>
+            {
+                Count(0);
+                var source = document.Structure.GetObject(reference.Data);
+                cancellationToken.ThrowIfCancellationRequested();
+                return nullActivation.CheckDictionary(reference.Data, source, expected);
+            }, qualifyNamedPages: () =>
+            {
+                if (_qualifiedPageCount is null or < 1 || !QualifyVersionCatalog(stream)) return false;
+                var catalog = document.Structure.Catalog.CatalogDictionary;
+                return new PdfPigPackagePageTreeReader(Resolve, limits, cancellationToken, (reference, expected) =>
+                {
+                    Count(0);
+                    var source = document.Structure.GetObject(reference.Data);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return nullActivation.CheckDictionary(reference.Data, source, expected);
+                }).Read(catalog, document.NumberOfPages) == _qualifiedPageCount;
             });
             var files = reader.Read(_pages, _pageNumbers, _qualifiedPageCount, document.Structure.Catalog.CatalogDictionary);
             MultipleHyperlinkActions = reader.MultipleActions;

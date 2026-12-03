@@ -5,7 +5,8 @@ using UglyToad.PdfPig.Tokens;
 namespace RATools.Infrastructure.PackageValidation;
 
 // Negative page-existence evidence requires a complete, internally consistent tree.
-internal sealed class PdfPigPackagePageTreeReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token)
+internal sealed class PdfPigPackagePageTreeReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
+    Func<IndirectReferenceToken, DictionaryToken, bool>? qualifyOriginalNode = null)
 {
     private readonly HashSet<IndirectReference> _seen = [];
     private int _work = limits.MaxPdfObjects;
@@ -21,6 +22,7 @@ internal sealed class PdfPigPackagePageTreeReader(Func<IToken?, IToken?> resolve
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or PackageInputChangedException))
         {
+            token.ThrowIfCancellationRequested();
             return null;
         }
     }
@@ -28,6 +30,15 @@ internal sealed class PdfPigPackagePageTreeReader(Func<IToken?, IToken?> resolve
     private int? Walk(IndirectReferenceToken reference, IndirectReferenceToken? parent, int depth)
     {
         Tick(); if (depth > limits.MaxPdfDepth || !_seen.Add(reference.Data) || Resolve(reference) is not DictionaryToken node) return null;
+        if (qualifyOriginalNode is not null)
+        {
+            Tick();
+            var qualified = qualifyOriginalNode(reference, node);
+            token.ThrowIfCancellationRequested();
+            if (!qualified || Get(node, "Type") is not NameToken ||
+                Get(node, "Kids") is not null and not ArrayToken || Get(node, "Count") is not null and not NumericToken ||
+                Get(node, "Annots") is not null and not ArrayToken) return null;
+        }
         var owner = Get(node, "Parent");
         if (parent is null ? owner is not null : owner is not IndirectReferenceToken back || back.Data != parent.Data) return null;
         var type = (Resolve(Get(node, "Type")) as NameToken)?.Data;
