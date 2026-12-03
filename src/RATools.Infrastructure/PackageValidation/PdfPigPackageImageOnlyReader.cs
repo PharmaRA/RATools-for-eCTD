@@ -7,9 +7,9 @@ using UglyToad.PdfPig.Tokens;
 namespace RATools.Infrastructure.PackageValidation;
 
 // Narrow negative-text evidence, not OCR or proof of scanning provenance.
-// Only complete unfiltered page streams in a known grammar can qualify.
+// Only complete unfiltered or qualified ASCIIHex page streams in a known grammar can qualify.
 internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IToken?, IToken?> resolve,
-    PackageReadLimits limits, CancellationToken token)
+    PackageReadLimits limits, CancellationToken token, Func<IndirectReferenceToken, StreamToken, bool>? qualifyContentStream = null)
 {
     private int _work = limits.MaxPdfObjects;
     private long _bytes = Math.Min(limits.MaxFileBytes, 1024 * 1024);
@@ -85,9 +85,7 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
         var resolved = Resolve(value);
         if (resolved is StreamToken single)
         {
-            if (!PlainStream(single) || single.Data.Length > _bytes) return null;
-            _bytes -= single.Data.Length;
-            return single.Data;
+            return ReadPart(value, single);
         }
         if (resolved is not ArrayToken array || array.Length == 0) return null;
         var parts = new List<ReadOnlyMemory<byte>>();
@@ -95,15 +93,14 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
         foreach (var member in array.Data)
         {
             Tick();
-            if (Resolve(member) is not StreamToken stream || !PlainStream(stream) || stream.Data.Length > _bytes) return null;
-            _bytes -= stream.Data.Length;
-            if (stream.Data.Length == 0) continue;
+            if (Resolve(member) is not StreamToken stream || ReadPart(member, stream) is not { } content) return null;
+            if (content.Length == 0) continue;
             // PDF Reference Table 3.27 concatenates Contents in order. Qualify
             // only explicit line boundaries, so a token or comment cannot be
             // joined differently from the parser's stream-boundary handling.
             if (parts.Count > 0 && parts[^1].Span[^1] is not (10 or 13)) return null;
-            total += stream.Data.Length;
-            parts.Add(stream.Data);
+            total += content.Length;
+            parts.Add(content);
         }
         if (parts.Count == 0) return null;
         var joined = new byte[total]; var offset = 0;
@@ -112,6 +109,63 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
             Tick(); part.Span.CopyTo(joined.AsSpan(offset)); offset += part.Length;
         }
         return joined;
+    }
+
+    private ReadOnlyMemory<byte>? ReadPart(IToken? original, StreamToken stream)
+    {
+        if (stream.Data.Length > _bytes) return null;
+        if (PlainStream(stream))
+        {
+            _bytes -= stream.Data.Length;
+            return stream.Data;
+        }
+        var dictionary = stream.StreamDictionary;
+        if (Get(dictionary, "Filter") is not NameToken { Data: "ASCIIHexDecode" } ||
+            HasAny(dictionary, "DecodeParms", "F", "FFilter", "FDecodeParms") ||
+            Resolve(Get(dictionary, "Length")) is not NumericToken { HasDecimalPlaces: false } length || length.Long != stream.Data.Length ||
+            original is not IndirectReferenceToken reference || qualifyContentStream is null) return null;
+        var qualified = qualifyContentStream(reference, stream);
+        token.ThrowIfCancellationRequested();
+        if (!qualified) return null;
+        _bytes -= stream.Data.Length;
+        var output = new byte[(int)Math.Min(_bytes, (stream.Data.Length + 1L) / 2)];
+        var written = 0;
+        var high = -1;
+        var ended = false;
+        foreach (var current in stream.Data.Span)
+        {
+            Tick();
+            if (current is 0 or 9 or 10 or 12 or 13 or 32) continue;
+            if (ended) return null;
+            if (current == '>')
+            {
+                if (high >= 0)
+                {
+                    if (written >= output.Length) return null;
+                    output[written++] = (byte)(high << 4);
+                }
+                ended = true;
+                continue;
+            }
+            var nibble = current switch
+            {
+                >= (byte)'0' and <= (byte)'9' => current - '0',
+                >= (byte)'a' and <= (byte)'f' => current - 'a' + 10,
+                >= (byte)'A' and <= (byte)'F' => current - 'A' + 10,
+                _ => -1
+            };
+            if (nibble < 0) return null;
+            if (high < 0) high = nibble;
+            else
+            {
+                if (written >= output.Length) return null;
+                output[written++] = (byte)((high << 4) | nibble);
+                high = -1;
+            }
+        }
+        if (!ended) return null;
+        _bytes -= written;
+        return output.AsMemory(0, written);
     }
 
     private bool Image(StreamToken stream, DictionaryToken resources)

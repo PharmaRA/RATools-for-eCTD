@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v90";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v91";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -37,7 +37,7 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 basics.ParseError is null && basics.PageCount is > 0 ? PdfContentProcessingStatus.Processed : PdfContentProcessingStatus.Unknown,
                 navigation.ReadFonts(), ReadVersionDeclaration(guarded, document, navigation, cancellationToken),
                 PdfPigPackageLinearizationReader.Read(guarded, limits, cancellationToken), navigation.ReadOpeningView(), navigation.MarkupAnnotations,
-                navigation.ReadImageOnly(), navigation.ReadBookmarkFiles(), navigation.ReadQualifiedPageCount(), navigation.MultipleBookmarkActions, navigation.ExternalBookmarks, navigation.InactiveBookmarks, navigation.NonInheritingBookmarkZooms, navigation.ReadHyperlinkFiles(guarded), navigation.MultipleHyperlinkActions, navigation.ExternalHyperlinks, navigation.InactiveHyperlinks, navigation.NonInheritingHyperlinkZooms);
+                navigation.ReadImageOnly(guarded), navigation.ReadBookmarkFiles(), navigation.ReadQualifiedPageCount(), navigation.MultipleBookmarkActions, navigation.ExternalBookmarks, navigation.InactiveBookmarks, navigation.NonInheritingBookmarkZooms, navigation.ReadHyperlinkFiles(guarded), navigation.MultipleHyperlinkActions, navigation.ExternalHyperlinks, navigation.InactiveHyperlinks, navigation.NonInheritingHyperlinkZooms);
             guarded.ThrowIfInputChanged();
             return facts;
         }
@@ -153,7 +153,17 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 return null;
             }
         }
-        public PdfImageOnlyStatus ReadImageOnly() => new PdfPigPackageImageOnlyReader(document, Resolve, limits, cancellationToken).Read();
+        public PdfImageOnlyStatus ReadImageOnly(Stream stream)
+        {
+            var original = new PdfPigNullActivationReader(stream, limits, () => Count(0), cancellationToken);
+            return new PdfPigPackageImageOnlyReader(document, Resolve, limits, cancellationToken, (reference, content) =>
+            {
+                Count(0);
+                var source = document.Structure.GetObject(reference.Data);
+                cancellationToken.ThrowIfCancellationRequested();
+                return original.CheckStreamDictionary(reference.Data, source, content);
+            }).Read();
+        }
         public IReadOnlyList<PdfBookmarkFileTarget> ReadBookmarkFiles()
         {
             bool? localPagesQualified = null;

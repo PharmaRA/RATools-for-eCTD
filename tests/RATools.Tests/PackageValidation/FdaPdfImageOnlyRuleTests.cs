@@ -16,6 +16,135 @@ public sealed class FdaPdfImageOnlyRuleTests
     private const string RuleId = "FDA47-5057";
 
     [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task CompleteAsciiHexPageContentCanEstablishImageOnly(int filteredPart)
+    {
+        var bytes = filteredPart < 0 ? Build("filtered") : Build("image", contentParts: ["q\n", "/Im1 Do Q\n"], filteredPart: filteredPart);
+        var result = await Run(await Fixture(bytes));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        Assert.False(facts.Basics.HasSearchableText);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("71202f496d3120446f205120>")]
+    [InlineData("71 20 2F 49 6D 31 20 44 6F 20 51 20>\n")]
+    [InlineData("71202f496d3120446f20512>")]
+    [InlineData("\0\t\n\f\r 71202f496d3120446f205120>\0\t\n\f\r ")]
+    public void AsciiHexAcceptsWhitespaceCaseAndOddFinalNibble(string encoded)
+    {
+        using var stream = new MemoryStream(Build("filtered", encodedContent: encoded));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfImageOnlyStatus.QualifiedImageOnly, facts.ImageOnly);
+    }
+
+    [Theory]
+    [InlineData("71202f496d3120446f205120")]
+    [InlineData("71202f496d3120446f205120>00")]
+    [InlineData("71202f496d3120446f205120>>")]
+    [InlineData("71202f496d3120446f205120G>")]
+    [InlineData("71202f496d3120446f205120%>")]
+    [InlineData(">")]
+    public void AsciiHexIncompleteOrExtraDataCannotProveImageOnly(string encoded)
+    {
+        using var stream = new MemoryStream(Build("filtered", encodedContent: encoded));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+    }
+
+    [Theory]
+    [InlineData("/Filter /ASCIIHexDecode")]
+    [InlineData("/Filt#65r /ASCIIHexDecode")]
+    [InlineData("/Filter /FlateDecode")]
+    [InlineData("/DecodeParms null")]
+    [InlineData("/DecodeParms << >>")]
+    [InlineData("/F (other.dat)")]
+    [InlineData("/FFilter /ASCIIHexDecode")]
+    [InlineData("/FDecodeParms null")]
+    public void AsciiHexRequiresUniqueLocalStreamDictionary(string entries)
+    {
+        using var stream = new MemoryStream(Build("filtered", contentEntries: entries));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+    }
+
+    [Theory]
+    [InlineData("q /Im1 Do Q BT /F1 12 Tf (OCR) Tj ET")]
+    [InlineData("q /Im1 Do Q BT /F1 12 Tf () Tj ET")]
+    [InlineData("q /Im1 Do Q BX /Unknown unknown EX")]
+    [InlineData("q /Im1 Do Q 12")]
+    [InlineData("q /Im1 Do")]
+    [InlineData("% /Im1 Do\n")]
+    public void AsciiHexStillRequiresCompleteNegativeTextGrammar(string content)
+    {
+        using var stream = new MemoryStream(Build("filtered", content));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+    }
+
+    [Theory]
+    [InlineData(-1, PdfImageOnlyStatus.Unknown)]
+    [InlineData(0, PdfImageOnlyStatus.QualifiedImageOnly)]
+    [InlineData(1, PdfImageOnlyStatus.QualifiedImageOnly)]
+    public void AsciiHexChargesEncodedAndDecodedContentBytes(int difference, PdfImageOnlyStatus expected)
+    {
+        const string content = "q /Im1 Do Q ";
+        var encoded = Convert.ToHexString(Encoding.ASCII.GetBytes(content)) + ">";
+        using var stream = new MemoryStream(Build("filtered", content));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        var reader = new PdfPigPackageImageOnlyReader(document, value => value is UglyToad.PdfPig.Tokens.IndirectReferenceToken reference
+            ? document.Structure.GetObject(reference.Data)?.Data : value, new() { MaxFileBytes = encoded.Length + content.Length + difference },
+            CancellationToken.None, (_, _) => true);
+        Assert.Equal(expected, reader.Read());
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("false")]
+    [InlineData("io")]
+    [InlineData("limit")]
+    [InlineData("changed")]
+    [InlineData("cancelled")]
+    [InlineData("cancel-after")]
+    [InlineData("cancel-after-false")]
+    public void AsciiHexOriginalStreamQualificationIsDefaultClosedAndPropagatesFailures(string scenario)
+    {
+        using var stream = new MemoryStream(Build("filtered"));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigPackageImageOnlyReader(document, value => value is UglyToad.PdfPig.Tokens.IndirectReferenceToken reference
+            ? document.Structure.GetObject(reference.Data)?.Data : value, new(), cancellation.Token, scenario == "default" ? null : (_, _) =>
+            {
+                if (scenario == "io") throw new IOException("Original stream unavailable.");
+                if (scenario == "limit") throw new PdfInspectionLimitException("Original stream budget.");
+                if (scenario == "changed") throw new PackageInputChangedException("asciihex-fixture");
+                if (scenario == "cancelled") throw new OperationCanceledException();
+                if (scenario == "cancel-after") { cancellation.Cancel(); return true; }
+                if (scenario == "cancel-after-false") { cancellation.Cancel(); return false; }
+                return false;
+            });
+        if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read());
+        else if (scenario is "cancelled" or "cancel-after" or "cancel-after-false") Assert.ThrowsAny<OperationCanceledException>(() => reader.Read());
+        else Assert.Equal(PdfImageOnlyStatus.Unknown, reader.Read());
+    }
+
+    [Fact]
+    public async Task AsciiHexFindingPreservesPartialCoverage()
+    {
+        var fixture = await Fixture(Build("filtered"));
+        var result = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
     [InlineData(1, "/DeviceRGB", 4)]
     [InlineData(2, "/DeviceRGB", 6)]
     [InlineData(4, "/DeviceRGB", 10)]
@@ -99,7 +228,7 @@ public sealed class FdaPdfImageOnlyRuleTests
         {
             using var stream = new MemoryStream(Build(scenario, bits: 1, colorSpace: color));
             var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
-            Assert.Null(facts.Basics.ParseError); Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+            Assert.Null(facts.Basics.ParseError); Assert.Equal(scenario == "filtered" ? PdfImageOnlyStatus.QualifiedImageOnly : PdfImageOnlyStatus.Unknown, facts.ImageOnly);
         }
     }
 
@@ -134,7 +263,7 @@ public sealed class FdaPdfImageOnlyRuleTests
         {
             using var stream = new MemoryStream(Build("image", bits: 1, colorSpace: color, contentParts: parts, filteredPart: variant == "filtered" ? 1 : -1));
             var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
-            Assert.Null(facts.Basics.ParseError); Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+            Assert.Null(facts.Basics.ParseError); Assert.Equal(variant == "filtered" ? PdfImageOnlyStatus.QualifiedImageOnly : PdfImageOnlyStatus.Unknown, facts.ImageOnly);
         }
     }
 
@@ -282,8 +411,8 @@ public sealed class FdaPdfImageOnlyRuleTests
         var result = await Run(await Fixture(Build(scenario, bits: 1)));
         var facts = Assert.Single(result.Documents).Facts!;
         Assert.Null(facts.Basics.ParseError);
-        Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(scenario == "filtered" ? PdfImageOnlyStatus.QualifiedImageOnly : PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+        Assert.Equal(scenario == "filtered" ? CheckStatus.Fail : CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
     }
 
     [Theory]
@@ -379,7 +508,7 @@ public sealed class FdaPdfImageOnlyRuleTests
             variant == "boundary" ? ["q /Im1 Do Q ", "q /Im1 Do Q\n"] : ["q /Im1 Do Q\n", "q /Im1 Do Q\n"];
         var result = await Run(await Fixture(Build("image", bits: 1, contentParts: parts, filteredPart: variant == "filtered" ? 1 : -1)));
         Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(variant == "filtered" ? CheckStatus.Fail : CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
     }
 
     [Theory]
@@ -452,8 +581,8 @@ public sealed class FdaPdfImageOnlyRuleTests
         var result = await Run(await Fixture(Build(scenario, imageData: "abcd", colorSpace: "/DeviceCMYK")));
         var facts = Assert.Single(result.Documents).Facts!;
         Assert.Null(facts.Basics.ParseError);
-        Assert.Equal(PdfImageOnlyStatus.Unknown, facts.ImageOnly);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(scenario == "filtered" ? PdfImageOnlyStatus.QualifiedImageOnly : PdfImageOnlyStatus.Unknown, facts.ImageOnly);
+        Assert.Equal(scenario == "filtered" ? CheckStatus.Fail : CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
     }
 
     [Theory]
@@ -551,7 +680,7 @@ public sealed class FdaPdfImageOnlyRuleTests
         var result = await Run(await Fixture(Build("image", imageData: "abcd", colorSpace: "/DeviceCMYK",
             contentParts: parts, filteredPart: variant == "filtered" ? 1 : -1)));
         Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(variant == "filtered" ? CheckStatus.Fail : CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
     }
 
     [Theory]
@@ -675,8 +804,8 @@ public sealed class FdaPdfImageOnlyRuleTests
     [InlineData("later-text", CheckStatus.NotEvaluated)]
     [InlineData("earlier-text", CheckStatus.NotEvaluated)]
     [InlineData("empty-text", CheckStatus.NotEvaluated)]
-    [InlineData("filtered-first", CheckStatus.NotEvaluated)]
-    [InlineData("filtered-last", CheckStatus.NotEvaluated)]
+    [InlineData("filtered-first", CheckStatus.Fail)]
+    [InlineData("filtered-last", CheckStatus.Fail)]
     [InlineData("no-line-boundary", CheckStatus.NotEvaluated)]
     [InlineData("comment-boundary", CheckStatus.NotEvaluated)]
     [InlineData("comment-newline", CheckStatus.Fail)]
@@ -772,7 +901,7 @@ public sealed class FdaPdfImageOnlyRuleTests
     [InlineData("ocr", CheckStatus.NotEvaluated)]
     [InlineData("empty-text", CheckStatus.NotEvaluated)]
     [InlineData("nested", CheckStatus.NotEvaluated)]
-    [InlineData("filtered", CheckStatus.NotEvaluated)]
+    [InlineData("filtered", CheckStatus.Fail)]
     [InlineData("annotation", CheckStatus.NotEvaluated)]
     [InlineData("form", CheckStatus.NotEvaluated)]
     [InlineData("structure", CheckStatus.NotEvaluated)]
@@ -888,7 +1017,7 @@ public sealed class FdaPdfImageOnlyRuleTests
     [InlineData("blank", PdfImageOnlyStatus.Unknown)]
     [InlineData("ocr", PdfImageOnlyStatus.Unknown)]
     [InlineData("nested", PdfImageOnlyStatus.Unknown)]
-    [InlineData("filtered", PdfImageOnlyStatus.Unknown)]
+    [InlineData("filtered", PdfImageOnlyStatus.QualifiedImageOnly)]
     [InlineData("annotation", PdfImageOnlyStatus.Unknown)]
     [InlineData("image-and-text", PdfImageOnlyStatus.Unknown)]
     public void AdapterKeepsQualificationSeparateFromTextExtraction(string scenario, PdfImageOnlyStatus expected)
@@ -1040,7 +1169,8 @@ public sealed class FdaPdfImageOnlyRuleTests
 
     private static byte[] Build(string scenario, string? rawContent = null, string imageData = " ", string colorSpace = "/DeviceGray",
         string[]? contentParts = null, int filteredPart = -1, string? contentsOverride = null,
-        int width = 1, int height = 1, int bits = 8, string imageEntries = "", string resourceEntries = "")
+        int width = 1, int height = 1, int bits = 8, string imageEntries = "", string resourceEntries = "",
+        string? encodedContent = null, string contentEntries = "")
     {
         const string image = "q 100 0 0 100 20 20 cm /Im1 Do Q";
         const string text = "BT /F1 12 Tf 3 Tr (OCR text) Tj ET";
@@ -1059,7 +1189,8 @@ public sealed class FdaPdfImageOnlyRuleTests
             "<< /Type /Catalog /Pages 2 0 R " + catalog + " >>",
             "<< /Type /Pages /Kids [3 0 R " + (secondPage ? "9 0 R" : "") + "] /Count " + (secondPage ? "2" : "1") + " >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " + resources + " /Contents " + contents + " " + (scenario == "annotation" ? "/Annots [8 0 R]" : "") + " >>",
-            Stream(scenario == "filtered" ? Convert.ToHexString(Encoding.ASCII.GetBytes(content)) + ">" : content, scenario == "filtered" ? "/Filter /ASCIIHexDecode" : ""),
+            Stream(scenario == "filtered" ? encodedContent ?? Convert.ToHexString(Encoding.ASCII.GetBytes(content)) + ">" : content,
+                (scenario == "filtered" ? "/Filter /ASCIIHexDecode " : "") + contentEntries),
             Stream(imageData, "/Type /XObject /Subtype /Image /Width " + width.ToString(CultureInfo.InvariantCulture) +
                 " /Height " + height.ToString(CultureInfo.InvariantCulture) + " /ColorSpace " + colorSpace +
                 " /BitsPerComponent " + bits.ToString(CultureInfo.InvariantCulture) + " " + imageEntries),
