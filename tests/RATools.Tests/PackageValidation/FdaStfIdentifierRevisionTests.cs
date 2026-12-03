@@ -14,7 +14,23 @@ public sealed class FdaStfIdentifierRevisionTests
     [Theory]
     [InlineData(2)]
     [InlineData(3)]
-    public async Task IdentifierChainCannotBorrowAnUnqualifiedCumulativeLifecycle(int revisions)
+    public async Task LinearAppendChainKeepsEverySelectedPredecessorCurrent(int revisions)
+    {
+        var fixture = await ChainFixture(revisions);
+        var events = fixture.Lifecycle.Events.Where(item => item.Source.Id == "stf" && item.Source.Operation == "append").ToArray();
+        Assert.Equal(revisions, events.Length);
+        Assert.All(events, item => Assert.Equal(CheckStatus.Pass, item.TargetLeafLookup));
+        Assert.All(events, item => Assert.Equal(CheckStatus.Pass, item.Status));
+        Assert.All(fixture.Lifecycle.States.Where(state => state.Address.LeafId == "stf"),
+            state => Assert.Equal(PackageLeafEffectiveness.Current, state.Effectiveness));
+        Assert.Contains(fixture.Lifecycle.Checks.SelectMany(check => check.Findings),
+            finding => finding.Code == "HISTORY_TRUST_UNQUALIFIED");
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task IdentifierChainStillRequiresItsOwnBusinessQualification(int revisions)
     {
         var f = await ChainFixture(revisions);
         var graph = PackageStfBindingReader.Read(f.Packages, f.Lifecycle, f.Context, default);
@@ -28,17 +44,36 @@ public sealed class FdaStfIdentifierRevisionTests
         Assert.Equal(revisions, events.Length);
         Assert.All(events, item => Assert.Equal(CheckStatus.Pass, item.TargetLeafLookup));
         Assert.Equal(CheckStatus.Pass, Assert.Single(events, item => item.Source.Address!.SequenceNumber == "0001").Status);
-        var firstUnqualified = Assert.Single(events, item => item.Source.Address!.SequenceNumber == "0002");
-        Assert.Equal(CheckStatus.NotEvaluated, firstUnqualified.Status);
-        Assert.Contains(firstUnqualified.Findings, finding => finding.Code == "APPEND_CHAIN_UNQUALIFIED");
-        Assert.All(events.Where(item => item.Source.Address!.SequenceNumber != "0001"),
-            item => Assert.Equal(CheckStatus.NotEvaluated, item.Status));
+        Assert.All(events, item => Assert.Equal(CheckStatus.Pass, item.Status));
         Assert.Equal(PackageLeafEffectiveness.Current,
             Assert.Single(f.Lifecycle.States, state => state.Address.LeafId == "content").Effectiveness);
-        Assert.Equal(PackageLeafEffectiveness.Unknown, Assert.Single(f.Lifecycle.States,
+        Assert.Equal(PackageLeafEffectiveness.Current, Assert.Single(f.Lifecycle.States,
             state => state.Address.LeafId == "stf" && state.Address.SequenceNumber == f.Packages.Target.Manifest.SequenceNumber).Effectiveness);
         var result = FdaStfLeafAssociationRule.Inspect(f.Packages, f.Lifecycle, f.Context, 10, default)!;
         Assert.Equal(CheckStatus.NotEvaluated, result.Status); Assert.Empty(result.Findings);
+    }
+
+    [Theory]
+    [InlineData("chain-branch", 2)]
+    [InlineData("chain-ancestor-replace", 2)]
+    [InlineData("chain-ancestor-delete", 2)]
+    [InlineData("chain-tip-replace", 2)]
+    [InlineData("chain-tip-delete", 2)]
+    [InlineData("chain-ancestor-replace", 3)]
+    [InlineData("chain-ancestor-delete", 3)]
+    public async Task LinearAppendDoesNotAuthorizeBranchOrAncestorInvalidation(string scenario, int revisions)
+    {
+        var fixture = await ChainFixture(revisions, scenario);
+        var current = Assert.Single(fixture.Lifecycle.Events, item => item.Source.Id == "stf" &&
+            item.Source.Address!.SequenceNumber == fixture.Packages.Target.Manifest.SequenceNumber);
+        Assert.Equal(CheckStatus.Pass, current.TargetLeafLookup);
+        Assert.True(current.Status == CheckStatus.NotEvaluated,
+            string.Join(", ", current.Findings.Select(finding => finding.Code)));
+        Assert.Contains(current.Findings, finding => finding.Code is "APPEND_CHAIN_UNQUALIFIED" or "TARGET_EFFECTIVENESS_UNKNOWN");
+        Assert.Equal(PackageLeafEffectiveness.Unknown, Assert.Single(fixture.Lifecycle.States,
+            state => state.Address == current.Source.Address).Effectiveness);
+        Assert.Equal(PackageLeafEffectiveness.Current, Assert.Single(fixture.Lifecycle.States,
+            state => state.Address.LeafId == "content").Effectiveness);
     }
 
     [Theory]
@@ -272,7 +307,31 @@ public sealed class FdaStfIdentifierRevisionTests
             if (current) owner.SetAttributeValue("modified-file", "../" + (chain ?
                 (int.Parse(sequence, System.Globalization.CultureInfo.InvariantCulture) - 1).ToString("D4", System.Globalization.CultureInfo.InvariantCulture) : "0000") +
                 "/index.xml#" + (scenario == "missing-target" ? "absent" : "stf"));
+            if (chain && sequence == "0002")
+            {
+                if (scenario == "chain-branch") owner.SetAttributeValue("modified-file", "../0000/index.xml#stf");
+                if (scenario is "chain-tip-replace" or "chain-tip-delete")
+                {
+                    owner.SetAttributeValue("operation", scenario == "chain-tip-replace" ? "replace" : "delete");
+                    if (scenario == "chain-tip-delete")
+                    {
+                        owner.SetAttributeValue(XName.Get("href", "http://www.w3c.org/1999/xlink"), null);
+                        owner.SetAttributeValue("checksum", "");
+                    }
+                }
+            }
             var section = new XElement("m4-3-literature-references", owner);
+            if (chain && sequence == "0002" && scenario is "chain-ancestor-replace" or "chain-ancestor-delete")
+            {
+                var competing = Leaf("ancestor-update", "m4/study/stf.xml", scenario == "chain-ancestor-replace" ? "replace" : "delete");
+                competing.SetAttributeValue("modified-file", "../0000/index.xml#stf");
+                if (scenario == "chain-ancestor-delete")
+                {
+                    competing.SetAttributeValue(XName.Get("href", "http://www.w3c.org/1999/xlink"), null);
+                    competing.SetAttributeValue("checksum", "");
+                }
+                section.Add(competing);
+            }
             if (!current) section.Add(Leaf("content", "m4/study/report.pdf", "new"));
             if (current && scenario == "multiple-owners") section.Add(Leaf("alias", "m4/study/stf.xml", "new"));
             if (current && scenario is "competing-update" or "known-empty")

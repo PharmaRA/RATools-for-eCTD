@@ -75,6 +75,9 @@ public sealed class PackageLifecycleInspector(TimeProvider? timeProvider = null,
         private readonly List<Event> _events = [];
         private readonly Dictionary<LeafAddress, PackageLeafState> _states = [];
         private readonly HashSet<LeafAddress> _appendMembers = [];
+        private readonly Dictionary<LeafAddress, LeafAddress> _appendParents = [];
+        private readonly HashSet<LeafAddress> _appendTargets = [];
+        private int _appendWork = inputs.Target.Limits.MaxXmlNodes;
         private readonly HashSet<LeafAddress> _unresolvedTargets = [];
         private readonly HashSet<string> _uncertainSequences = new(StringComparer.Ordinal);
         private Dictionary<string, ParsedBackbone> _documents = new(StringComparer.Ordinal);
@@ -149,8 +152,10 @@ public sealed class PackageLifecycleInspector(TimeProvider? timeProvider = null,
                         Issue(item, "LIFECYCLE-EFFECTIVE", CheckStatus.NotEvaluated, "SAME_SEQUENCE_CONFLICT",
                             "Multiple operations target this leaf in one sequence; no order-dependent winner is selected.");
 
+                var batchTargets = batch.Where(item => item.Target is not null && item.Leaf.Operation != "new")
+                    .Select(item => item.Target!).ToHashSet();
                 foreach (var item in batch.Where(item => item.TargetLeaf is not null && item.Leaf.Operation != "new"))
-                    CheckEffectiveness(item);
+                    CheckEffectiveness(item, batchTargets);
                 // An unresolved operation can change what later sequences consider current.
                 // Preserve that uncertainty instead of silently dropping the operation.
                 foreach (var item in batch.Where(item => item.Status != CheckStatus.Pass))
@@ -303,7 +308,7 @@ public sealed class PackageLifecycleInspector(TimeProvider? timeProvider = null,
             else item.ContentPath = path;
         }
 
-        private void CheckEffectiveness(Event item)
+        private void CheckEffectiveness(Event item, HashSet<LeafAddress> batchTargets)
         {
             var target = item.Target!;
             var sequence = item.Document.LogicalPath.Split('/')[0];
@@ -319,9 +324,29 @@ public sealed class PackageLifecycleInspector(TimeProvider? timeProvider = null,
             else if (state is null || state.Effectiveness == PackageLeafEffectiveness.Unknown ||
                      _uncertainSequences.Any(number => string.CompareOrdinal(number, target.SequenceNumber) >= 0 && string.CompareOrdinal(number, sequence) < 0))
                 Issue(item, "LIFECYCLE-EFFECTIVE", CheckStatus.NotEvaluated, "TARGET_EFFECTIVENESS_UNKNOWN", "Unresolved historical events prevent establishing target effectiveness.");
-            else if (_appendMembers.Contains(target))
+            else if (_appendMembers.Contains(target) && !QualifiedAppendContinuation(item, batchTargets))
                 Issue(item, "LIFECYCLE-EFFECTIVE", CheckStatus.NotEvaluated, "APPEND_CHAIN_UNQUALIFIED",
-                    "Further operations on an append branch require the cumulative lifecycle policy; no cascading invalidation is inferred.");
+                    "Only an effective linear append tip without competing ancestor updates can accept another append; replacement, deletion and branch semantics remain unqualified.");
+        }
+
+        private bool QualifiedAppendContinuation(Event item, HashSet<LeafAddress> batchTargets)
+        {
+            if (item.Leaf.Operation != "append" || item.Status != CheckStatus.Pass || item.Target is not { } target ||
+                _appendTargets.Contains(target)) return false;
+            var current = target;
+            var visited = new HashSet<LeafAddress>();
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_appendWork-- <= 0) throw new LifecycleLimitException();
+                if (!visited.Add(current) || !_states.TryGetValue(current, out var state) ||
+                    state.Effectiveness != PackageLeafEffectiveness.Current || current != target && batchTargets.Contains(current)) return false;
+                if (!_appendParents.TryGetValue(current, out var parent))
+                    return !_uncertainSequences.Any(number => string.CompareOrdinal(number, current.SequenceNumber) >= 0 &&
+                        string.CompareOrdinal(number, item.Leaf.Address!.SequenceNumber) < 0);
+                if (string.CompareOrdinal(parent.SequenceNumber, current.SequenceNumber) >= 0) return false;
+                current = parent;
+            }
         }
 
         private void Apply(Event item)
@@ -339,6 +364,8 @@ public sealed class PackageLifecycleInspector(TimeProvider? timeProvider = null,
             {
                 _appendMembers.Add(target);
                 _appendMembers.Add(address);
+                _appendParents.Add(address, target);
+                _appendTargets.Add(target);
             }
         }
 

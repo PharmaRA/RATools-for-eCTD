@@ -790,7 +790,7 @@
       "requiredForReadiness": true,
       "allowsManualClosure": false,
       "implementationStatus": "Partial",
-      "implementationNote": "P2-04 replays simple replace/append/delete against pre-sequence states. Inactive targets fail; unresolved historical effects propagate. Conflicting same-sequence operations, cycles and further append-branch operations remain NotEvaluated pending P3 policy.",
+      "implementationNote": "Replays replace/append/delete against pre-sequence states. Linear cross-sequence append continuation is permitted only at an effective tip with no existing successor, every selected ancestor current, no uncertain intervening sequence and no same-batch ancestor update. Ancestor traversal shares a bounded work allowance and checks cancellation. Inactive targets fail; unresolved historical effects propagate. Replacement/deletion of append branches, branching, conflicting same-sequence operations and cycles remain NotEvaluated; no cascading invalidation or historical trust upgrade is inferred.",
       "positiveFixtures": [
         "tests/RATools.Tests/Fixtures/Publisher/sequences",
         "tests/RATools.Tests/Fixtures/Publisher/expected.json"
