@@ -19,6 +19,127 @@ public sealed class FdaPdfFontEmbeddingRuleTests
     private const string RuleId = "FDA47-5005";
 
     [Theory]
+    [InlineData("Helvetica")]
+    [InlineData("Times-Roman")]
+    [InlineData("Courier")]
+    public async Task UsedTrueTypeFontWithMatchingDescriptorAndNoProgramIsNotEmbedded(string name)
+    {
+        var pdf = Build(name, TrueTypeDescriptor(name), subtype: "TrueType");
+        var result = await Run(await Fixture(pdf));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var font = Assert.Single(facts.Fonts);
+        Assert.Equal("TrueType", font.Subtype);
+        Assert.Equal(name, font.BaseFont);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal(name, Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("null")]
+    [InlineData("unresolved")]
+    [InlineData("wrong-name")]
+    [InlineData("wrong-type")]
+    [InlineData("missing-type")]
+    [InlineData("FontFile")]
+    [InlineData("FontFile2")]
+    [InlineData("FontFile3")]
+    public void TrueTypeMissingProgramRequiresConsistentDescriptorEvidence(string scenario)
+    {
+        using var document = PdfDocument.Open(Build("Helvetica", TrueTypeDescriptor("Helvetica"), subtype: "TrueType"));
+        var descriptorValues = new Dictionary<NameToken, IToken>
+        {
+            [NameToken.Type] = NameToken.Create(scenario == "wrong-type" ? "Other" : "FontDescriptor"),
+            [NameToken.Create("FontName")] = NameToken.Create(scenario == "wrong-name" ? "Courier" : "Helvetica")
+        };
+        if (scenario == "missing-type") descriptorValues.Remove(NameToken.Type);
+        if (scenario is "FontFile" or "FontFile2" or "FontFile3") descriptorValues[NameToken.Create(scenario)] = NullToken.Instance;
+        var fontValues = new Dictionary<NameToken, IToken>
+        {
+            [NameToken.Type] = NameToken.Create("Font"),
+            [NameToken.Create("Subtype")] = NameToken.Create("TrueType"),
+            [NameToken.Create("BaseFont")] = NameToken.Create("Helvetica")
+        };
+        if (scenario != "missing") fontValues[NameToken.Create("FontDescriptor")] = scenario switch
+        {
+            "null" => NullToken.Instance,
+            "unresolved" => new IndirectReferenceToken(new IndirectReference(99, 0)),
+            _ => new DictionaryToken(descriptorValues)
+        };
+        var font = new DictionaryToken(fontValues);
+        IToken? Resolve(IToken? value) => value is not IndirectReferenceToken reference ? value :
+            reference.Data == new IndirectReference(4, 0) ? font :
+            reference.Data == new IndirectReference(99, 0) ? null : document.Structure.GetObject(reference.Data)?.Data;
+        var observations = new PdfPigPackageFontReader(document, Resolve, _ => { }, () => true).Read();
+        Assert.Equal(PdfFontEmbeddingStatus.Unknown, Assert.Single(observations).Embedding);
+    }
+
+    [Theory]
+    [InlineData("ArialMT")]
+    [InlineData("ABCDEF+Helvetica")]
+    public async Task TrueTypeNamesOutsideQualifiedFamiliesRemainUnknown(string name)
+    {
+        var result = await Run(await Fixture(Build(name, TrueTypeDescriptor(name), subtype: "TrueType")));
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("BT /F1 12 Tf () Tj ET")]
+    public async Task TrueTypeResourcesWithoutNonemptyTextUseAreNotViolations(string content)
+    {
+        var result = await Run(await Fixture(Build("Helvetica", TrueTypeDescriptor("Helvetica"), content: content, subtype: "TrueType")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Empty(facts.Fonts);
+        Assert.Empty(Assert.Single(result.Checks, item => item.RuleId == RuleId).Findings);
+    }
+
+    [Theory]
+    [InlineData("2016-09-20", CheckStatus.NotEvaluated)]
+    [InlineData("2016-09-21", CheckStatus.Fail)]
+    [InlineData(null, CheckStatus.NotEvaluated)]
+    public async Task TrueTypeViolationRetainsTheQualifiedPolicyDate(string? date, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(Build("Helvetica", TrueTypeDescriptor("Helvetica"), subtype: "TrueType"), date));
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Fact]
+    public async Task TrueTypeViolationRetainsCaptureAllowanceCancellationAndPartialCoverage()
+    {
+        var fixture = await Fixture(Build("Helvetica", TrueTypeDescriptor("Helvetica"), subtype: "TrueType"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var unbound = new FdaPdfFontEmbeddingRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        unbound.Observe(document with { CapturedSha256 = new string('f', 64) }, 1);
+        Assert.Empty(unbound.Finish(false)!.Findings);
+        var exhausted = new FdaPdfFontEmbeddingRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        exhausted.Observe(document, 0);
+        Assert.Empty(exhausted.Finish(false)!.Findings);
+        using var cancellation = new CancellationTokenSource();
+        RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfFontEmbeddingRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            result => { retained = result; if (result.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Single(retained!.Findings);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    private static string TrueTypeDescriptor(string name, string extra = "")
+        => "/FirstChar 0 /LastChar 255 /Widths [" + string.Join(' ', Enumerable.Repeat("600", 256)) +
+            "] /Encoding /WinAnsiEncoding /FontDescriptor << /Type /FontDescriptor /FontName /" + name +
+            " /Flags 32 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 " + extra + " >>";
+
+    [Theory]
     [InlineData("Helvetica", "", CheckStatus.Fail)]
     [InlineData("Times-Roman", "", CheckStatus.Fail)]
     [InlineData("Courier", "", CheckStatus.Fail)]
@@ -505,9 +626,9 @@ public sealed class FdaPdfFontEmbeddingRuleTests
     }
 
     // Hand-authored PDF objects; unused resources deliberately have no text operator.
-    internal static byte[] Build(string? name = "Helvetica", string descriptor = "", string content = "BT /F1 12 Tf (text) Tj ET", bool unused = false, string resources = "", string pageResources = "")
+    internal static byte[] Build(string? name = "Helvetica", string descriptor = "", string content = "BT /F1 12 Tf (text) Tj ET", bool unused = false, string resources = "", string pageResources = "", string subtype = "Type1")
     {
-        var font = "<< /Type /Font /Subtype /Type1 " + (name is null ? "" : "/BaseFont /" + name) + " " + descriptor + " >>";
+        var font = "<< /Type /Font /Subtype /" + subtype + " " + (name is null ? "" : "/BaseFont /" + name) + " " + descriptor + " >>";
         var objects = new[] {
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

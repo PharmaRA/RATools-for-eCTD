@@ -74,10 +74,10 @@ internal static class FdaPdfFontEmbeddingRule
             foreach (var font in facts.Fonts)
             {
                 _token.ThrowIfCancellationRequested(); if (_work-- <= 0 || remaining <= 0) return;
-                if (string.IsNullOrWhiteSpace(font.ObjectPath) || paths[font.ObjectPath] != 1 || font.Subtype != "Type1" ||
+                if (string.IsNullOrWhiteSpace(font.ObjectPath) || paths[font.ObjectPath] != 1 || font.Subtype is not ("Type1" or "TrueType") ||
                     font.BaseFont is null || !KnownNonStandard.Contains(font.BaseFont) || font.Embedding != PdfFontEmbeddingStatus.Missing) continue;
                 _findings.Add(new(RuleId, CheckStatus.Fail, _rule.Severity, RuleId,
-                    "A used non-standard PDF built-in font is definitely not embedded.",
+                    "A used font from a qualified non-standard family is definitely not embedded.",
                     new(_input.Packages.Target.Manifest.SequenceNumber, document.LogicalPath, FieldPath: font.ObjectPath, Files: [new(_input.Packages.Target.SourceId, document.LogicalPath)]),
                     "Fully embedded non-standard font", font.BaseFont,
                     "Provide a corrected PDF leaf with operation Replace in a future submission, with all non-standard fonts fully embedded."));
@@ -92,7 +92,7 @@ internal static class FdaPdfFontEmbeddingRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Only exact captured current PDFs with definite used simple-font evidence are checked, including nearest inherited page resources after complete page-tree qualification. Arbitrary aliases, full versus subset font programs, nested/implicit resources, historical references, non-PDF-named contents and pre-4.1 policy remain unqualified; absence of a finding is not Pass.", _findings.ToArray());
+                "Only exact captured current PDFs with definite used Type1 or TrueType simple-font evidence are checked, including nearest inherited page resources after complete page-tree qualification. TrueType requires a resolved FontDescriptor with matching FontName and no FontFile, FontFile2 or FontFile3 entry. Arbitrary aliases, composite/Type3 fonts, full versus subset font programs, nested/implicit resources, historical references, non-PDF-named contents and pre-4.1 policy remain unqualified; absence of a finding is not Pass.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string message) => new(RuleId, CheckStatus.NotEvaluated, message);

@@ -54,11 +54,11 @@ internal sealed class PdfPigPackageFontReader(PdfDocument document, Func<IToken?
                 var name = (ResolveOptional(Get(font, "BaseFont")) as NameToken)?.Data;
                 var subtype = (ResolveOptional(Get(font, "Subtype")) as NameToken)?.Data;
                 var state = PdfFontEmbeddingStatus.Unknown;
-                // Other types (including Type3 and composite fonts) need their own qualification.
-                if (subtype == "Type1" && !string.IsNullOrWhiteSpace(name))
+                if (subtype is "Type1" or "TrueType" && !string.IsNullOrWhiteSpace(name))
                 {
-                    if (!font.ContainsKey(NameToken.Create("FontDescriptor"))) state = PdfFontEmbeddingStatus.Missing;
+                    if (subtype == "Type1" && !font.ContainsKey(NameToken.Create("FontDescriptor"))) state = PdfFontEmbeddingStatus.Missing;
                     else if (ResolveOptional(Get(font, "FontDescriptor")) is DictionaryToken descriptor &&
+                        (subtype == "Type1" || (ResolveOptional(Get(descriptor, "Type")) as NameToken)?.Data == "FontDescriptor") &&
                         (ResolveOptional(Get(descriptor, "FontName")) as NameToken)?.Data == name &&
                         !descriptor.ContainsKey(NameToken.Create("FontFile")) &&
                         !descriptor.ContainsKey(NameToken.Create("FontFile2")) &&
