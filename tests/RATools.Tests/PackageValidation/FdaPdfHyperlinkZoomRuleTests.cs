@@ -18,6 +18,120 @@ public sealed class FdaPdfHyperlinkZoomRuleTests
     private const string RuleId = "FDA47-5217";
 
     [Theory]
+    [InlineData("[3 0 R /Fit]", "FitPage")]
+    [InlineData("[3 0 R /FitH null]", "FitWidth")]
+    [InlineData("[3 0 R /FitV 10]", "FitHeight")]
+    [InlineData("[3 0 R /FitB]", "FitBoundingBox")]
+    [InlineData("[3 0 R /FitBH null]", "FitBoundingWidth")]
+    [InlineData("[3 0 R /FitBV 10]", "FitBoundingHeight")]
+    [InlineData("[3 0 R /FitR 0 0 10 20]", "FitRectangle")]
+    [InlineData("[3 0 R /XYZ null null 1.25]", "FixedFactor")]
+    public async Task OriginalDirectDestinationZoomReportsNoninheritance(string destination, string expected)
+    {
+        var result = await Run(await Fixture(PdfPigPackageInspectorTests.Build("/Dest " + destination)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Equal(expected, finding.Actual);
+        Assert.Equal("page[1]/annotation[1]/Dest", finding.Location.FieldPath);
+    }
+
+    [Theory]
+    [InlineData("[3 0 R /XYZ null null 0]")]
+    [InlineData("[3 0 R /XYZ null null null]")]
+    [InlineData("[3 0 R /XYZ null null -1]")]
+    [InlineData("[3 0 R /FitR 10 0 0 20]")]
+    [InlineData("[3 0 R /FitR null 0 10 20]")]
+    [InlineData("[2 0 R /Fit]")]
+    [InlineData("[3 1 R /Fit]")]
+    [InlineData("[7 0 R /Fit]")]
+    [InlineData("[0 /Fit]")]
+    [InlineData("[3 0 R /FitH 7 0 R]")]
+    [InlineData("[3 0 R /Fit /Unknown]")]
+    [InlineData("(Named)")]
+    [InlineData("7 0 R")]
+    public async Task DirectDestinationKeepsInheritedUnknownAndWrongPageTargetsUnqualified(string destination)
+    {
+        var pdf = PdfPigPackageInspectorTests.Build("/Dest " + destination, "",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>");
+        var result = await Run(await Fixture(pdf));
+        Assert.Empty(Assert.Single(result.Documents).Facts!.NonInheritingHyperlinkZooms);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("/A null", "")]
+    [InlineData("/AA null", "")]
+    [InlineData("/A << /S /GoTo /D [3 0 R /Fit] >>", "")]
+    [InlineData("/Dest [3 0 R /Fit]", "")]
+    [InlineData("/D#65st [3 0 R /Fit]", "")]
+    [InlineData("/Subtype /Link", "")]
+    [InlineData("/P 2 0 R", "")]
+    [InlineData("/F 2", "")]
+    [InlineData("", "/Pages 2 0 R")]
+    public async Task DirectDestinationRequiresUnambiguousOriginalAnnotation(string extra, string catalog)
+    {
+        var result = await Run(await Fixture(PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit] " + extra, catalog)));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Empty(Assert.Single(result.Documents).Facts!.NonInheritingHyperlinkZooms);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("false-annotation")]
+    [InlineData("cancel-annotation")]
+    [InlineData("false-pages")]
+    [InlineData("cancel-pages")]
+    [InlineData("changed")]
+    public void DirectDestinationCallbacksStayDefaultClosedAndPreserveFailures(string scenario)
+    {
+        using var stream = new MemoryStream(PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]"));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        IToken? Resolve(IToken? value) => value is IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data)?.Data : value;
+        var page = Assert.IsType<DictionaryToken>(document.Structure.GetObject(new(3, 0))!.Data);
+        var reader = new PdfPigPackageHyperlinkReader(Resolve, new(), cancellation.Token,
+            qualifyNamedDictionary: (_, _) =>
+            {
+                if (scenario == "cancel-annotation") cancellation.Cancel();
+                if (scenario == "changed") throw new PackageInputChangedException("direct-dest-fixture");
+                return scenario is not ("false-annotation" or "cancel-annotation");
+            }, qualifyNamedPages: scenario == "default" ? null : () =>
+            {
+                if (scenario == "cancel-pages") cancellation.Cancel();
+                return scenario is not ("false-pages" or "cancel-pages");
+            });
+        void Read() => reader.Read([page], new Dictionary<IndirectReference, int> { [new(3, 0)] = 1 }, 1, document.Structure.Catalog.CatalogDictionary);
+        if (scenario == "changed") Assert.Throws<PackageInputChangedException>(Read);
+        else if (scenario is "cancel-annotation" or "cancel-pages") Assert.ThrowsAny<OperationCanceledException>(Read);
+        else { Read(); Assert.Empty(reader.NonInheritingZooms); }
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task DirectDestinationRetainsAllowanceCancellationAndPartialReport(int allowance, CheckStatus expected)
+    {
+        var fixture = await Fixture(PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfHyperlinkZoomRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, allowance); Assert.Equal(expected, run.Finish(true)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfHyperlinkZoomRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
     [InlineData("[3 0 R /Fit]", "", "FitPage")]
     [InlineData("[3 0 R /FitH null]", "", "FitWidth")]
     [InlineData("[3 0 R /FitV 10]", "", "FitHeight")]
@@ -880,9 +994,9 @@ public sealed class FdaPdfHyperlinkZoomRuleTests
         var file = specification is not null ? " /F " + specification : scenario == "no-file" ? "" : scenario == "file-dictionary" ? " /F << /F (target.pdf) >>" : " /F (target.pdf)";
         var action = "<< /S /" + (scenario == "internal" ? "GoTo" : "GoToR") + file + " /D " + destination +
             (scenario == "next-action" ? " /Next << /S /GoToR /F (target.pdf) /D [0 /Fit] >>" : "") + (scenario == "wrong-type" ? " /Type /Bogus" : "") + " >>";
-        if (scenario == "bookmark") return PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/Outlines 7 0 R",
+        if (scenario == "bookmark") return PdfPigPackageInspectorTests.Build("/Dest [3 0 R /XYZ null null null]", "/Outlines 7 0 R",
             "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>", "<< /Title (bookmark) /Parent 7 0 R /A " + action + " >>");
-        if (scenario == "open-action") return PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/OpenAction " + action);
+        if (scenario == "open-action") return PdfPigPackageInspectorTests.Build("/Dest [3 0 R /XYZ null null null]", "/OpenAction " + action);
         return PdfPigPackageInspectorTests.Build("/A " + action + (scenario == "conflict" ? " /Dest [3 0 R /Fit]" : "") +
             (scenario == "wrong-page" ? " /P 2 0 R" : "") + (scenario == "hidden" ? " /F 2" : ""));
     }

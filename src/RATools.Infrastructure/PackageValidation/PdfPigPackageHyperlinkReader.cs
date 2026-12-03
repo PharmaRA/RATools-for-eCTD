@@ -28,6 +28,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
         var external = new List<(IndirectReference Reference, PdfExternalHyperlink Link)>();
         var inactive = new List<(IndirectReference Reference, PdfInactiveHyperlink Link)>();
         var zooms = new List<(IndirectReference Reference, PdfHyperlinkZoom Zoom)>();
+        var directZooms = new List<(IndirectReference Reference, PdfHyperlinkZoom Zoom)>();
         var references = new Dictionary<IndirectReference, int>();
         MultipleActions = [];
         ExternalHyperlinks = [];
@@ -56,7 +57,9 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         var hasDestinationOrAdditionalAction = HasAny(annotation, "Dest", "AA");
                         var canCheckNull = confirmNullActivation is not null && Get(annotation, "A") is null or NullToken &&
                             Get(annotation, "Dest") is null or NullToken && Get(annotation, "AA") is null or NullToken;
-                        if (hasDestinationOrAdditionalAction && !canCheckNull) continue;
+                        var canCheckDirectZoom = qualifyNamedDictionary is not null && qualifyNamedPages is not null &&
+                            !HasAny(annotation, "A", "AA") && Get(annotation, "Dest") is ArrayToken;
+                        if (hasDestinationOrAdditionalAction && !canCheckNull && !canCheckDirectZoom) continue;
                         if (Get(annotation, "F") is { } flags && Resolve(flags) is not NumericToken { HasDecimalPlaces: false, Long: 0 }) continue;
                         if (Get(annotation, "P") is { } owner &&
                             (owner is not IndirectReferenceToken ownerReference || !pageNumbers.TryGetValue(ownerReference.Data, out var number) || number != pageIndex + 1)) continue;
@@ -71,6 +74,22 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         var absent = !hasDestinationOrAdditionalAction && !Has(annotation, "A");
                         if ((absent || canCheckNull && confirmNullActivation!(reference)) && QualifiedStructureIndex(annotation))
                             inactive.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]", pageIndex + 1)));
+                        if (canCheckDirectZoom && Get(annotation, "Subtype") is NameToken { Data: "Link" } &&
+                            (!Has(annotation, "Type") || Get(annotation, "Type") is NameToken { Data: "Annot" }) &&
+                            Get(annotation, "Dest") is ArrayToken { Length: >= 2 and <= 6 } direct && direct.Data[0] is IndirectReferenceToken directPage &&
+                            pageNumbers.ContainsKey(directPage.Data) && direct.Data[1] is NameToken &&
+                            direct.Data.Skip(2).All(value => value is NumericToken or NullToken))
+                        {
+                            var directZoom = ExplicitZoom(direct);
+                            if (directZoom != PdfHyperlinkZoomKind.Unknown)
+                            {
+                                Tick();
+                                var qualified = qualifyNamedDictionary!(reference, annotation);
+                                token.ThrowIfCancellationRequested();
+                                if (qualified) directZooms.Add((reference.Data,
+                                    new($"page[{pageIndex + 1}]/annotation[{index + 1}]/Dest", pageIndex + 1, directZoom)));
+                            }
+                        }
                         if (hasDestinationOrAdditionalAction) continue;
                         var actionReader = new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true,
                             allowFileSpecification: true, resolveFileString: resolveFileString is null ? null : ResolveFileString,
@@ -155,12 +174,16 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                 }
             }
             token.ThrowIfCancellationRequested();
-            if (uriActions.Count > 0 || candidates.Any(candidate => candidate.Target.HasQualifiedNamedDestination))
+            if (uriActions.Count > 0 || directZooms.Count > 0 || candidates.Any(candidate => candidate.Target.HasQualifiedNamedDestination))
             {
                 Tick();
                 var qualified = qualifyNamedPages is not null && qualifyNamedPages();
                 token.ThrowIfCancellationRequested();
-                if (qualified) actions.AddRange(uriActions);
+                if (qualified)
+                {
+                    actions.AddRange(uriActions);
+                    zooms.AddRange(directZooms);
+                }
                 else
                     for (var index = 0; index < candidates.Count; index++)
                     {
