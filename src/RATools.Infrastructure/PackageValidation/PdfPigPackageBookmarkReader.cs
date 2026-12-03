@@ -9,7 +9,9 @@ namespace RATools.Infrastructure.PackageValidation;
 internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve, PackageReadLimits limits, CancellationToken token,
     Func<IndirectReferenceToken, IToken?>? resolveFileString = null,
     Func<IndirectReferenceToken, IToken?>? resolveFileType = null,
-    Func<IndirectReferenceToken, bool>? qualifyLocalPage = null)
+    Func<IndirectReferenceToken, bool>? qualifyLocalPage = null,
+    Func<IndirectReferenceToken, DictionaryToken, bool>? qualifyNamedDictionary = null,
+    Func<bool>? qualifyNamedCatalog = null)
 {
     private readonly HashSet<IndirectReference> _seen = [];
     private readonly List<PdfBookmarkFileTarget> _targets = [];
@@ -17,6 +19,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
     private readonly List<PdfExternalBookmark> _external = [];
     private readonly List<PdfInactiveBookmark> _inactive = [];
     private readonly List<PdfBookmarkZoom> _zooms = [];
+    private readonly List<(IndirectReferenceToken Reference, DictionaryToken Dictionary)> _namedTree = [];
     private bool _complete;
     private DictionaryToken? _catalog;
     private bool _baseChecked;
@@ -37,7 +40,14 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             if (Get(catalog, "Outlines") is not IndirectReferenceToken rootReference ||
                 Resolve(rootReference) is not DictionaryToken root || Name(Get(root, "Type")) != "Outlines") return [];
             _seen.Add(rootReference.Data);
+            if (qualifyNamedDictionary is not null) _namedTree.Add((rootReference, root));
             _complete = Children(root, rootReference, 0);
+            if (_complete && _targets.Any(target => target.HasQualifiedNamedDestination) && !QualifyNamedTree())
+                for (var index = 0; index < _targets.Count; index++)
+                {
+                    Tick();
+                    _targets[index] = _targets[index] with { HasQualifiedNamedDestination = false };
+                }
             return _complete ? _targets.ToArray() : [];
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or PackageInputChangedException))
@@ -46,6 +56,23 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             token.ThrowIfCancellationRequested();
             return [];
         }
+    }
+
+    private bool QualifyNamedTree()
+    {
+        if (qualifyNamedDictionary is null || qualifyNamedCatalog is null) return false;
+        Tick();
+        var catalogQualified = qualifyNamedCatalog();
+        token.ThrowIfCancellationRequested();
+        if (!catalogQualified) return false;
+        foreach (var entry in _namedTree)
+        {
+            Tick();
+            var qualified = qualifyNamedDictionary(entry.Reference, entry.Dictionary);
+            token.ThrowIfCancellationRequested();
+            if (!qualified) return false;
+        }
+        return true;
     }
 
     private bool Children(DictionaryToken parent, IndirectReferenceToken parentReference, int depth)
@@ -63,6 +90,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
                 Text(Resolve(Get(item, "Title"))) is null) return false;
             var prev = Get(item, "Prev");
             if (previous is null ? prev is not null : prev is not IndirectReferenceToken back || back.Data != previous.Data) return false;
+            if (qualifyNamedDictionary is not null) _namedTree.Add((current, item));
             ReadAction(item, _items);
             ReadExternal(item, _items);
             ReadZoom(item, _items);
@@ -124,7 +152,17 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
         else value = Text(file);
         // Encoding/platform variants require separate qualification, not guessed conversion.
         if (string.IsNullOrWhiteSpace(value) || value.Any(character => character is < ' ' or > '~')) return;
-        _targets.Add(new($"outline[{number}]/A/F", value, pageIndex));
+        var named = false;
+        if (pageIndex is null && qualifyNamedDictionary is not null && qualifyNamedCatalog is not null && Get(item, "A") is IndirectReferenceToken actionReference &&
+            Get(action, "D") is NameToken or StringToken or HexToken && Get(action, "F") is StringToken or HexToken &&
+            Get(action, "S") is NameToken { Data: "GoToR" } &&
+            (!HasAny(action, "Type") || Get(action, "Type") is NameToken { Data: "Action" }))
+        {
+            Tick();
+            named = qualifyNamedDictionary(actionReference, action);
+            token.ThrowIfCancellationRequested();
+        }
+        _targets.Add(new($"outline[{number}]/A/F", value, pageIndex, named));
     }
 
     private void ReadZoom(DictionaryToken item, int number)

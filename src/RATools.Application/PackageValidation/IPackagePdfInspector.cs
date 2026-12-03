@@ -25,7 +25,8 @@ public sealed record PdfOpeningViewFacts(string? PageMode, bool? HasBookmarks, b
     PdfOpeningZoomKind OpeningZoom = PdfOpeningZoomKind.Unknown);
 public sealed record PdfMarkupAnnotation(string ObjectPath, int PageNumber, string Subtype);
 public enum PdfImageOnlyStatus { Unknown, QualifiedImageOnly }
-public sealed record PdfBookmarkFileTarget(string ObjectPath, string FileSpecification, long? ZeroBasedPageIndex = null);
+public sealed record PdfBookmarkFileTarget(string ObjectPath, string FileSpecification, long? ZeroBasedPageIndex = null,
+    bool HasQualifiedNamedDestination = false);
 public sealed record PdfBookmarkActionCount(string ObjectPath, int Count);
 public enum PdfExternalBookmarkKind { Unknown, Web, Email }
 public sealed record PdfExternalBookmark(string ObjectPath, PdfExternalBookmarkKind Kind);
@@ -58,7 +59,7 @@ public sealed class PackagePdfFacts
         IEnumerable<PdfHyperlinkActionCount>? multipleHyperlinkActions = null,
         IEnumerable<PdfExternalHyperlink>? externalHyperlinks = null,
         IEnumerable<PdfInactiveHyperlink>? inactiveHyperlinks = null,
-        IEnumerable<PdfHyperlinkZoom>? nonInheritingHyperlinkZooms = null)
+        IEnumerable<PdfHyperlinkZoom>? nonInheritingHyperlinkZooms = null, bool hasNoNamedDestinations = false)
     {
         Basics = basics with
         {
@@ -89,6 +90,7 @@ public sealed class PackagePdfFacts
         ExternalHyperlinks = Array.AsReadOnly((externalHyperlinks ?? []).ToArray());
         InactiveHyperlinks = Array.AsReadOnly((inactiveHyperlinks ?? []).ToArray());
         NonInheritingHyperlinkZooms = Array.AsReadOnly((nonInheritingHyperlinkZooms ?? []).ToArray());
+        HasNoNamedDestinations = hasNoNamedDestinations;
     }
     public PdfInspectionResult Basics { get; }
     public IReadOnlyList<PdfNavigationLink> Links { get; }
@@ -115,6 +117,7 @@ public sealed class PackagePdfFacts
     public IReadOnlyList<PdfExternalHyperlink> ExternalHyperlinks { get; }
     public IReadOnlyList<PdfInactiveHyperlink> InactiveHyperlinks { get; }
     public IReadOnlyList<PdfHyperlinkZoom> NonInheritingHyperlinkZooms { get; }
+    public bool HasNoNamedDestinations { get; }
 }
 
 public sealed class PdfInspectionLimitException(string message) : Exception(message);

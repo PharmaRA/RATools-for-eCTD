@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v91";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v92";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -37,7 +37,8 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 basics.ParseError is null && basics.PageCount is > 0 ? PdfContentProcessingStatus.Processed : PdfContentProcessingStatus.Unknown,
                 navigation.ReadFonts(), ReadVersionDeclaration(guarded, document, navigation, cancellationToken),
                 PdfPigPackageLinearizationReader.Read(guarded, limits, cancellationToken), navigation.ReadOpeningView(), navigation.MarkupAnnotations,
-                navigation.ReadImageOnly(guarded), navigation.ReadBookmarkFiles(), navigation.ReadQualifiedPageCount(), navigation.MultipleBookmarkActions, navigation.ExternalBookmarks, navigation.InactiveBookmarks, navigation.NonInheritingBookmarkZooms, navigation.ReadHyperlinkFiles(guarded), navigation.MultipleHyperlinkActions, navigation.ExternalHyperlinks, navigation.InactiveHyperlinks, navigation.NonInheritingHyperlinkZooms);
+                navigation.ReadImageOnly(guarded), navigation.ReadBookmarkFiles(guarded), navigation.ReadQualifiedPageCount(), navigation.MultipleBookmarkActions, navigation.ExternalBookmarks, navigation.InactiveBookmarks, navigation.NonInheritingBookmarkZooms, navigation.ReadHyperlinkFiles(guarded), navigation.MultipleHyperlinkActions, navigation.ExternalHyperlinks, navigation.InactiveHyperlinks, navigation.NonInheritingHyperlinkZooms,
+                hasNoNamedDestinations: navigation.ReadNoNamedDestinations(guarded));
             guarded.ThrowIfInputChanged();
             return facts;
         }
@@ -164,9 +165,21 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 return original.CheckStreamDictionary(reference.Data, source, content);
             }).Read();
         }
-        public IReadOnlyList<PdfBookmarkFileTarget> ReadBookmarkFiles()
+        public bool ReadNoNamedDestinations(Stream stream)
+        {
+            var catalog = document.Structure.Catalog.CatalogDictionary;
+            if (catalog.ContainsKey(NameToken.Create("Dests")) || catalog.ContainsKey(NameToken.Create("Names"))) return false;
+            try { return QualifyVersionCatalog(stream); }
+            catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return false;
+            }
+        }
+        public IReadOnlyList<PdfBookmarkFileTarget> ReadBookmarkFiles(Stream stream)
         {
             bool? localPagesQualified = null;
+            var original = new PdfPigNullActivationReader(stream, limits, () => Count(0), cancellationToken);
             var reader = new PdfPigPackageBookmarkReader(Resolve, limits, cancellationToken, reference =>
             {
                 // The ordinary Resolve walks chains. This separate callback
@@ -189,7 +202,13 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 localPagesQualified ??= ReadQualifiedPageCount() is not null;
                 cancellationToken.ThrowIfCancellationRequested();
                 return localPagesQualified.Value;
-            });
+            }, qualifyNamedDictionary: (reference, expected) =>
+            {
+                Count(0);
+                var source = document.Structure.GetObject(reference.Data);
+                cancellationToken.ThrowIfCancellationRequested();
+                return original.CheckDictionary(reference.Data, source, expected);
+            }, qualifyNamedCatalog: () => QualifyVersionCatalog(stream));
             var files = reader.Read(document.Structure.Catalog.CatalogDictionary);
             MultipleBookmarkActions = reader.MultipleActions;
             ExternalBookmarks = reader.ExternalBookmarks;
