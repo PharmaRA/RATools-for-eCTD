@@ -22,6 +22,60 @@ public sealed class FdaPdfLinearizationRuleTests
     [InlineData("E")]
     [InlineData("N")]
     [InlineData("T")]
+    public async Task NullRequiredParameterIsEquivalentToMissingEntry(string parameter)
+    {
+        var entries = new[] { "L 1", "H [1 1]", "O 4", "E 1", "N 1", "T 1" };
+        var first = "<< /Linearized 1 " + string.Join(" ", entries.Select(item => "/" +
+            (item.StartsWith(parameter + " ", StringComparison.Ordinal) ? parameter + " null" : item))) + " >>";
+        var result = await Run(await Fixture(PhysicalPdf(first, "")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("Missing required linearization parameter", Assert.Single(check.Findings).Actual);
+        Assert.Equal(PdfLinearizationStatus.MissingRequiredParameter, facts.Linearization);
+    }
+
+    [Theory]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T null >>", PdfLinearizationStatus.MissingRequiredParameter)]
+    [InlineData("<< /Linearized 1.0 /L 1 /H [1 1] /O 4 /E 1 /N 1 /#54 null >>", PdfLinearizationStatus.MissingRequiredParameter)]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T null /T 1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T 1 /T null >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T null /#54 1 >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T [null] >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T << /Value null >> >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T (null) >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T /null >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T 1 /P null >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 2 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T null >>", PdfLinearizationStatus.DeclaredUnverified)]
+    public void NullRequiredParameterNeedsUniqueDirectEvidence(string first, PdfLinearizationStatus expected)
+    {
+        using var stream = new MemoryStream(PhysicalPdf(first, ""));
+        stream.Position = 7;
+        Assert.Equal(expected, PdfPigPackageLinearizationReader.Read(stream, new(), CancellationToken.None));
+        Assert.Equal(7, stream.Position);
+    }
+
+    [Theory]
+    [InlineData(1023, PdfLinearizationStatus.MissingRequiredParameter)]
+    [InlineData(1024, PdfLinearizationStatus.Unknown)]
+    [InlineData(1025, PdfLinearizationStatus.Unknown)]
+    public void NullRequiredParameterNeedsCompleteWindow(int delimiterOffset, PdfLinearizationStatus expected)
+    {
+        const string first = "<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T null >>";
+        var end = Encoding.ASCII.GetString(PhysicalPdf(first, "")).IndexOf("endobj", StringComparison.Ordinal) + 6;
+        using var stream = new MemoryStream(PhysicalPdf(first, "%" + new string('x', delimiterOffset - end - 2) + "\n"));
+        Assert.Equal(expected, PdfPigPackageLinearizationReader.Read(stream, new(), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("L")]
+    [InlineData("H")]
+    [InlineData("O")]
+    [InlineData("E")]
+    [InlineData("N")]
+    [InlineData("T")]
     public async Task RequiredParameterMissingFromVersionOneDictionaryFails(string missing)
     {
         var entries = new[] { "L 1", "H [1 1]", "O 4", "E 1", "N 1", "T 1" };
@@ -41,7 +95,7 @@ public sealed class FdaPdfLinearizationRuleTests
     [InlineData("<< /Linear#69zed 1 % format\n /P 0 >>", PdfLinearizationStatus.MissingRequiredParameter)]
     [InlineData("<< /Linearized 1 /Other << /L 1 /H [1 1] /O 4 /E 1 /N 1 /T 1 >> >>", PdfLinearizationStatus.MissingRequiredParameter)]
     [InlineData("<< /Linearized 1 /L 1 /H [1 1] /O 4 /E 1 /N 1 /T 1 >>", PdfLinearizationStatus.DeclaredUnverified)]
-    [InlineData("<< /Linearized 1 /L null /H null /O null /E null /N null /T null >>", PdfLinearizationStatus.DeclaredUnverified)]
+    [InlineData("<< /Linearized 1 /L null /H null /O null /E null /N null /T null >>", PdfLinearizationStatus.MissingRequiredParameter)]
     [InlineData("<< /Linearized 1.1 >>", PdfLinearizationStatus.DeclaredUnverified)]
     [InlineData("<< /Linearized 2 >>", PdfLinearizationStatus.DeclaredUnverified)]
     [InlineData("<< /Linearized 0 >>", PdfLinearizationStatus.DeclaredUnverified)]
@@ -191,7 +245,6 @@ public sealed class FdaPdfLinearizationRuleTests
     [InlineData("3 0 R")]
     [InlineData("1 /L 1")]
     [InlineData("1 /L 999999")]
-    [InlineData("1 /L null")]
     public async Task NumericVersionsReferencesAndFileLengthsRemainUnqualified(string value)
     {
         var rest = " /H [1 1] /O 4 /E 1 /N 1 /T 1" + (value.Contains("/L", StringComparison.Ordinal) ? "" : " /L 1");

@@ -64,6 +64,7 @@ internal static class PdfPigPackageLinearizationReader
                 var expectingKey = true;
                 string? currentKey = null;
                 var knownVersion = false;
+                var nullRequiredParameter = false;
                 while (work-- > 0)
                 {
                     token.ThrowIfCancellationRequested();
@@ -71,7 +72,7 @@ internal static class PdfPigPackageLinearizationReader
                     {
                         if (!expectingKey || !keys.Contains("Linearized")) return unqualified;
                         if (!numeric) return PdfLinearizationStatus.NonNumericDeclaration;
-                        return knownVersion && (!keys.Contains("L") || !keys.Contains("H") || !keys.Contains("O") ||
+                        return knownVersion && (nullRequiredParameter || !keys.Contains("L") || !keys.Contains("H") || !keys.Contains("O") ||
                             !keys.Contains("E") || !keys.Contains("N") || !keys.Contains("T"))
                             ? PdfLinearizationStatus.MissingRequiredParameter : PdfLinearizationStatus.DeclaredUnverified;
                     }
@@ -83,6 +84,8 @@ internal static class PdfPigPackageLinearizationReader
                     }
                     else if (entries.CurrentToken is not (DictionaryToken or NumericToken or StringToken or HexToken or ArrayToken or BooleanToken or NameToken or NullToken))
                         return unqualified;
+                    else if (entries.CurrentToken is NullToken && currentKey is "L" or "H" or "O" or "E" or "N" or "T")
+                        nullRequiredParameter = true;
                     else if (numeric && currentKey == "Linearized" && entries.CurrentToken is NumericToken)
                     {
                         var start = firstStart + 2 + entries.CurrentTokenStart;

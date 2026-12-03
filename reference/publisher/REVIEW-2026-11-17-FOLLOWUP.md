@@ -1,5 +1,11 @@
 # 2026-11-17 审阅后续执行账本
 
+**第310条：FDA5040，必需线性化参数的直接null。** 本轮实读PDF Reference 1.7物理第63、1028–1030页，来源SHA `4aa598e7e2cc88867565fae793db38c140a10ca2b5551dccdb45e2124282ce29`。字典null等同省略，L/H/O/E/N/T均必需。读取器只在原始版本精确为1/1.0、首对象窗口完整、全部直接键值唯一且扫描正常结束后发布缺失参数事实；重复键双顺序/转义别名、嵌套null、字符串、名称、可选P、其他版本及窗口不足保持原边界。未验证完整线性化，不产生Pass。主代理完成限定只读自审，未使用子代理。
+
+本机入口 `scripts/local-check/native-no-delete/run-package-regression.ps1`，资格 `remaining107-qualification-20261201-v1`。红测 `.artifacts/local-check/fda5040-null-required-red-20261202/` 构建0、测试1，六个真实PDF在解析成功后预期Fail实际NotEvaluated，另两项直接读取器预期MissingRequiredParameter实际DeclaredUnverified；17项8败9过。首轮 `fda5040-null-required-final-20261202` 为203项202过1败，唯一旧L=null未知断言已由新增实际PDF覆盖，按规范移出旧未知集合，生产代码未再改动。
+
+最终 `.artifacts/local-check/fda5040-null-required-final2-20261203/summary.json` 保存实际命令筛选式：5040整类、PdfPigPackageInspectorTests、PackagePdfValidatorTests、PackageDeliveryInspectorTests。构建/测试均退出0，254/254唯一用例通过（202+17+23+12），零失败零跳过。程序集SHA `6a1c9457aaa279aec3c6e289983b134afc6964bc76c069619f9a6caf17b71954`，源码清单SHA `a80689520a5f659117f243165e55d38261dca76adada10d93a5324021ebcfd62`，TRX SHA `c25ccdc689ad71adb125cf30f159e343cfbcb901d57b6eb818e4faf0f1bef60f`。七个交付代码/目录输入匹配构建；目录合同167条，canonical SHA `1eb0a1f1bc39109f85006df446e9a576871ee455d878195c1b16de994b3aecfd`。构建26/26、测试5/5进程受保护，回执为processTreeStopped/forcedTreeStop=true，不称自然退出。证据副本位于 `backups/session233-resume-20261202-213715/evidence/`。PdfPig-v85、PDF-validator-v77；状态仍Partial，从266条后累计完整关闭0、局部修复4、剩余80。
+
 **第295条：FDA2021，重复子类型的实际递交见证。** 从会话233的已提交断点 `52a4afa` 接续。核对库存中的官方第45页判据与既有依赖：需在同一申请、同一监管活动中证明限制子类型已经实际递交；内容捕获和本地验证资格不能替代递交事件。单条可信重复见证可支持失败，证明未重复另需历史覆盖。本轮没有新增历史事实，保留 NotAssessed，不重复既有前置或声称运行了业务回归。下一项2024；从第266条之后累计完整关闭0、局部修复3、剩余80。
 
 **第294条：FDA2003，无主机的单斜杠文件 URI。** FDA M1 v2.6 第4、47页要求使用网站地址；RFC 8089 §2 和附录 B 的 `file:/path/to/file` 表示本地文件。新增判定先排除主机，再用等价的空主机写法验证语法，报告保留原值。实际 XML 的完整与截断两例均先确认指令已捕获；红测构建退出0、测试退出1，两例均为 `Assert.Single(): collection did not contain any matching items`。只读自审核对了识别边界、既有 localhost 分支、编码、查询、片段和残缺路径，未访问指令指向的文件。

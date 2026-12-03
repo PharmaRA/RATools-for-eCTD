@@ -71,7 +71,7 @@ internal static class FdaPdfLinearizationRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "A complete physical first object within 1024 bytes establishes a necessary-condition failure when its dictionary lacks Linearized, its declaration has a recognized non-numeric type, its original 1/1.0 declaration lacks a required L/H/O/E/N/T key, or the first object is a qualified non-dictionary type. Numeric declarations and complete parameter keys do not validate linearization. Other format spellings, streams, references, hint streams, offsets, file-length mismatches, incremental updates, interrupted reads, historical references and non-PDF-named contents remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "A complete physical first object within 1024 bytes establishes a necessary-condition failure when its dictionary lacks Linearized, its declaration has a recognized non-numeric type, its original 1/1.0 declaration omits a required L/H/O/E/N/T entry or assigns it a direct null, or the first object is a qualified non-dictionary type. Numeric declarations and complete non-null parameters do not validate linearization. Other format spellings, streams, references, hint streams, offsets, file-length mismatches, incremental updates, interrupted reads, historical references and non-PDF-named contents remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);
