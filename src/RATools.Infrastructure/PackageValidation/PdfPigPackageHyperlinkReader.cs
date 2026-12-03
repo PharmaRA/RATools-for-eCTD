@@ -24,6 +24,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
     {
         var candidates = new List<(IndirectReference Reference, PdfHyperlinkFileTarget Target)>();
         var actions = new List<(IndirectReference Reference, PdfHyperlinkActionCount Count)>();
+        var uriActions = new List<(IndirectReference Reference, PdfHyperlinkActionCount Count)>();
         var external = new List<(IndirectReference Reference, PdfExternalHyperlink Link)>();
         var inactive = new List<(IndirectReference Reference, PdfInactiveHyperlink Link)>();
         var zooms = new List<(IndirectReference Reference, PdfHyperlinkZoom Zoom)>();
@@ -71,10 +72,23 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                         if ((absent || canCheckNull && confirmNullActivation!(reference)) && QualifiedStructureIndex(annotation))
                             inactive.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]", pageIndex + 1)));
                         if (hasDestinationOrAdditionalAction) continue;
-                        if (new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true,
+                        var actionReader = new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true,
                             allowFileSpecification: true, resolveFileString: resolveFileString is null ? null : ResolveFileString,
-                            resolveFileType: resolveFileType is null ? null : ResolveFileType).Read(annotation) is int count && count > 1)
-                            actions.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A", pageIndex + 1, count)));
+                            resolveFileType: resolveFileType is null ? null : ResolveFileType,
+                            qualifyUriAction: qualifyNamedPages is null ? null : qualifyNamedDictionary);
+                        if (actionReader.Read(annotation) is int count && count > 1)
+                        {
+                            var observation = new PdfHyperlinkActionCount($"page[{pageIndex + 1}]/annotation[{index + 1}]/A", pageIndex + 1, count);
+                            if (!actionReader.HasUriActions) actions.Add((reference.Data, observation));
+                            else if (Get(annotation, "Subtype") is NameToken { Data: "Link" } &&
+                                (!Has(annotation, "Type") || Get(annotation, "Type") is NameToken { Data: "Annot" }))
+                            {
+                                Tick();
+                                var qualified = qualifyNamedDictionary!(reference, annotation);
+                                token.ThrowIfCancellationRequested();
+                                if (qualified) uriActions.Add((reference.Data, observation));
+                            }
+                        }
                         var kind = ReadExternal(annotation, catalog);
                         if (kind is PdfExternalHyperlinkKind.Web or PdfExternalHyperlinkKind.Email)
                             external.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A/URI", pageIndex + 1, kind)));
@@ -141,12 +155,13 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                 }
             }
             token.ThrowIfCancellationRequested();
-            if (candidates.Any(candidate => candidate.Target.HasQualifiedNamedDestination))
+            if (uriActions.Count > 0 || candidates.Any(candidate => candidate.Target.HasQualifiedNamedDestination))
             {
                 Tick();
                 var qualified = qualifyNamedPages is not null && qualifyNamedPages();
                 token.ThrowIfCancellationRequested();
-                if (!qualified)
+                if (qualified) actions.AddRange(uriActions);
+                else
                     for (var index = 0; index < candidates.Count; index++)
                     {
                         Tick();

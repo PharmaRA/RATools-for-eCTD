@@ -18,6 +18,132 @@ public sealed class FdaPdfMultipleHyperlinkActionsRuleTests
     private const string RuleId = "FDA47-5203";
 
     [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    [InlineData(false, "/IsMap true")]
+    public async Task CompleteOriginalUriLinkChainReportsMultipleActions(bool array, string extra)
+    {
+        var result = await Run(await Fixture(UriChain(array, extra)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError); Assert.Equal(1, facts.QualifiedPageCount);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("2", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("<< /S /GoToR /F (target.pdf) /D [0 /Fit] >>", "")]
+    [InlineData("<< /Type /Action /S /URI /URI (http://example.test/second) /IsMap false >>", "")]
+    [InlineData("<< /S /URI /URI <68747470733a2f2f6578616d706c652e746573742f> >>", "")]
+    [InlineData("<< /S /URI /URI (https://example.test/second) >>", "<< /S /GoToR /F (target.pdf) /D [0 /Fit] /Next 8 0 R >>")]
+    public async Task UriLinkChainsComposeWithOriginalRemoteActions(string tail, string first)
+    {
+        var result = await Run(await Fixture(UriChain(tail: tail, first: first.Length == 0 ? null : first)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(2, Assert.Single(facts.MultipleHyperlinkActions).Count);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("<< /S /URI >>")]
+    [InlineData("<< /S /URI /URI () >>")]
+    [InlineData("<< /S /URI /URI /Name >>")]
+    [InlineData("<< /S /URI /URI (relative/path) >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/has space) >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /IsMap null >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Next 7 0 R >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Next null >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Next << /S /Unknown >> >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Next << /S /GoToR /F (target.pdf) /D [0 /Fit] >> >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /URI (https://other.test/) >>")]
+    [InlineData("<< /S /URI /URI (https://example.test/) /Unknown true >>")]
+    public async Task UriLinkCannotPublishUnknownOrAmbiguousTailCount(string tail)
+    {
+        var result = await Run(await Fixture(UriChain(tail: tail)));
+        Assert.Empty(Assert.Single(result.Documents).Facts!.MultipleHyperlinkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("/Next [8 0 R]", "", "")]
+    [InlineData("/S /URI", "", "")]
+    [InlineData("", "/A 7 0 R", "")]
+    [InlineData("", "/Subtype /Link", "")]
+    [InlineData("", "/Rect [0 0 100 100]", "")]
+    [InlineData("", "/Dest [3 0 R /Fit]", "")]
+    [InlineData("", "/AA null", "")]
+    [InlineData("", "", "/Pages 2 0 R")]
+    public async Task UriLinkRequiresOriginalAnnotationAndPageIdentity(string extra, string annotation, string catalog)
+    {
+        var result = await Run(await Fixture(UriChain(extra: extra, annotation: annotation, catalog: catalog)));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Empty(Assert.Single(result.Documents).Facts!.MultipleHyperlinkActions);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("false-pages")]
+    [InlineData("cancel-pages")]
+    [InlineData("false-annotation")]
+    [InlineData("cancel-annotation")]
+    [InlineData("changed")]
+    [InlineData("io")]
+    public void UriLinkCallbacksRemainDefaultClosedAndPreserveFailures(string scenario)
+    {
+        using var stream = new MemoryStream(UriChain());
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        IToken? Resolve(IToken? value) => value is IndirectReferenceToken reference ? document.Structure.GetObject(reference.Data)?.Data : value;
+        var page = Assert.IsType<DictionaryToken>(document.Structure.GetObject(new(3, 0))!.Data);
+        var reader = new PdfPigPackageHyperlinkReader(Resolve, new(), cancellation.Token,
+            qualifyNamedDictionary: (reference, _) =>
+            {
+                if (reference.Data.ObjectNumber != 6) return true;
+                if (scenario == "cancel-annotation") cancellation.Cancel();
+                if (scenario == "changed") throw new PackageInputChangedException("uri-link-fixture");
+                if (scenario == "io") throw new IOException("Original URI link unavailable.");
+                return scenario is not ("false-annotation" or "cancel-annotation");
+            }, qualifyNamedPages: scenario == "default" ? null : () =>
+            {
+                if (scenario == "cancel-pages") cancellation.Cancel();
+                return scenario is not ("false-pages" or "cancel-pages");
+            });
+        void Read() => reader.Read([page], new Dictionary<IndirectReference, int> { [new(3, 0)] = 1 }, 1, document.Structure.Catalog.CatalogDictionary);
+        if (scenario == "changed") Assert.Throws<PackageInputChangedException>(Read);
+        else if (scenario is "cancel-pages" or "cancel-annotation") Assert.ThrowsAny<OperationCanceledException>(Read);
+        else { Read(); Assert.Empty(reader.MultipleActions); }
+    }
+
+    [Theory]
+    [InlineData(0, CheckStatus.NotEvaluated)]
+    [InlineData(1, CheckStatus.Fail)]
+    public async Task UriLinkRetainsAllowanceCancellationAndPartialReport(int allowance, CheckStatus expected)
+    {
+        var fixture = await Fixture(UriChain());
+        var document = Assert.Single((await Run(fixture)).Documents);
+        var run = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(document, allowance); Assert.Equal(expected, run.Finish(true)!.Status);
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfMultipleHyperlinkActionsRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        var delivery = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(delivery.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    private static byte[] UriChain(bool array = false, string extra = "", string? tail = null,
+        string annotation = "", string catalog = "", string? first = null) => PdfPigPackageInspectorTests.Build(
+        "/A 7 0 R " + annotation, catalog,
+        first ?? "<< /S /URI /URI (https://example.test/first) /Next " + (array ? "[8 0 R]" : "8 0 R") + " " + extra + " >>",
+        tail ?? "<< /S /URI /URI (https://example.test/second) >>");
+
+    [Theory]
     [InlineData("dictionary", true, false)]
     [InlineData("dictionary", false, true)]
     [InlineData("array", true, true)]

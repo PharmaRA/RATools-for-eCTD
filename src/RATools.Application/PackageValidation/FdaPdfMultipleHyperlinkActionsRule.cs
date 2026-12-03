@@ -79,7 +79,7 @@ internal static class FdaPdfMultipleHyperlinkActionsRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Only complete qualified current page-Link GoToR action chains are covered. Separate annotations, bookmarks and opening actions are not combined. Unknown, cyclic, malformed or conflicting chains, other action/file/destination types, annotation variants and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "Complete qualified current page-Link GoToR chains and original-qualified URI/GoToR chains with direct absolute HTTP/HTTPS URI strings are covered. URI chains require original Catalog, complete page tree, annotation and every independent action dictionary. Separate annotations, bookmarks and opening actions are not combined. Unknown, cyclic, malformed or conflicting chains, other URI/action/file/destination forms, annotation variants and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);
