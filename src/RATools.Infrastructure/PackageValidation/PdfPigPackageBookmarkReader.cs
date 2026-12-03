@@ -11,7 +11,8 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
     Func<IndirectReferenceToken, IToken?>? resolveFileType = null,
     Func<IndirectReferenceToken, bool>? qualifyLocalPage = null,
     Func<IndirectReferenceToken, DictionaryToken, bool>? qualifyNamedDictionary = null,
-    Func<bool>? qualifyNamedCatalog = null)
+    Func<bool>? qualifyNamedCatalog = null,
+    Func<IndirectReferenceToken, bool>? qualifyDirectPage = null)
 {
     private readonly HashSet<IndirectReference> _seen = [];
     private readonly List<PdfBookmarkFileTarget> _targets = [];
@@ -21,6 +22,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
     private readonly List<PdfInactiveBookmark> _inactive = [];
     private readonly List<PdfInactiveBookmark> _nullInactive = [];
     private readonly List<PdfBookmarkZoom> _zooms = [];
+    private readonly List<PdfBookmarkZoom> _directZooms = [];
     private readonly List<(IndirectReferenceToken Reference, DictionaryToken Dictionary)> _namedTree = [];
     private bool _complete;
     private DictionaryToken? _catalog;
@@ -44,12 +46,13 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             _seen.Add(rootReference.Data);
             if (qualifyNamedDictionary is not null) _namedTree.Add((rootReference, root));
             _complete = Children(root, rootReference, 0);
-            if (_complete && (_uriActions.Count > 0 || _nullInactive.Count > 0 || _targets.Any(target => target.HasQualifiedNamedDestination)))
+            if (_complete && (_uriActions.Count > 0 || _nullInactive.Count > 0 || _directZooms.Count > 0 || _targets.Any(target => target.HasQualifiedNamedDestination)))
             {
                 if (QualifyNamedTree())
                 {
                     _actions.AddRange(_uriActions);
                     _inactive.AddRange(_nullInactive);
+                    _zooms.AddRange(_directZooms);
                 }
                 else
                 for (var index = 0; index < _targets.Count; index++)
@@ -185,6 +188,20 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
 
     private void ReadZoom(DictionaryToken item, int number)
     {
+        if (Get(item, "Dest") is ArrayToken direct)
+        {
+            if (qualifyDirectPage is null || qualifyNamedDictionary is null || qualifyNamedCatalog is null ||
+                HasAny(item, "A", "AA", "SE") || direct.Length is < 2 or > 6 ||
+                direct.Data[0] is not IndirectReferenceToken page || direct.Data[1] is not NameToken ||
+                direct.Data.Skip(2).Any(value => value is not (NumericToken or NullToken))) return;
+            Tick();
+            var qualified = qualifyDirectPage(page);
+            token.ThrowIfCancellationRequested();
+            if (!qualified) return;
+            var directKind = ReadExplicitZoom(direct);
+            if (directKind != PdfBookmarkZoomKind.Unknown) _directZooms.Add(new($"outline[{number}]/Dest", directKind));
+            return;
+        }
         if (HasAny(item, "Dest", "AA") || Resolve(Get(item, "A")) is not DictionaryToken action) return;
         var subtype = Name(Get(action, "S"));
         if (subtype is not ("GoToR" or "GoTo") || HasAny(action, "Next") ||
@@ -220,6 +237,12 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
                 Resolve(remote.Data[0]) is not NumericToken { HasDecimalPlaces: false } page || page.Long < 0) return;
             destination = remote;
         }
+        var kind = ReadExplicitZoom(destination);
+        if (kind != PdfBookmarkZoomKind.Unknown) _zooms.Add(new($"outline[{number}]/A/D", kind));
+    }
+
+    private PdfBookmarkZoomKind ReadExplicitZoom(ArrayToken destination)
+    {
         var mode = Name(destination.Data[1]);
         var kind = PdfBookmarkZoomKind.Unknown;
         if (mode == "Fit" && destination.Length == 2) kind = PdfBookmarkZoomKind.FitPage;
@@ -234,7 +257,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             kind = PdfBookmarkZoomKind.FixedFactor;
         // PDF Reference 1.7 Table 8.2: XYZ zoom 0/null retains the current factor;
         // FitH/FitV/FitBH/FitBV null coordinates retain position, not magnification.
-        if (kind != PdfBookmarkZoomKind.Unknown) _zooms.Add(new($"outline[{number}]/A/D", kind));
+        return kind;
     }
 
     private bool Coordinate(IToken value) => Resolve(value) switch
