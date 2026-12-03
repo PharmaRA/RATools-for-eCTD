@@ -53,6 +53,7 @@ public sealed class PackagePdfValidator(IPackagePdfInspector inspector, TimeProv
         private readonly Dictionary<string, PackageInputFile> _inventory = input.Packages.Sequences.Values.SelectMany(capture => capture.Manifest.Files)
             .ToDictionary(file => file.LogicalPath, StringComparer.Ordinal);
         private readonly Dictionary<string, PackagePdfFacts?> _documents = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _headerPdfs = new(StringComparer.Ordinal);
         private readonly List<ValidationFinding> _findings = [];
         private readonly List<PackagePdfLinkResolution> _links = [];
         private readonly FdaPdfContentProcessingRule.Inspection _contentProcessing = new(input, files, context, cancellationToken);
@@ -84,9 +85,15 @@ public sealed class PackagePdfValidator(IPackagePdfInspector inspector, TimeProv
         public void Read(IPackagePdfInspector inspector)
         {
             long pages = 0, links = 0;
-            foreach (var path in _inventory.Keys.Where(path => path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal))
+            var discoveryWork = input.Packages.Target.Limits.MaxPdfObjects;
+            var prefix = new byte[9];
+            var paths = _inventory.Keys.Where(path => path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal)
+                .Concat(_contentProcessing.HeaderCandidates.Order(StringComparer.Ordinal));
+            foreach (var path in paths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                var probe = !path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+                if (probe && discoveryWork-- <= 0) throw new PdfInspectionLimitException("PDF header discovery work allowance exceeded.");
                 Stream opened;
                 try { opened = input.Packages.OpenRead(path); }
                 catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
@@ -95,6 +102,34 @@ public sealed class PackagePdfValidator(IPackagePdfInspector inspector, TimeProv
                     continue;
                 }
                 using var stream = opened;
+                if (probe)
+                {
+                    try
+                    {
+                        if (!stream.CanSeek) throw new IOException("PDF header discovery requires a seekable captured stream.");
+                        stream.Position = 0;
+                        var used = 0;
+                        while (used < prefix.Length)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (discoveryWork-- <= 0) throw new PdfInspectionLimitException("PDF header discovery work allowance exceeded.");
+                            var read = stream.Read(prefix, used, prefix.Length - used);
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (read == 0) break;
+                            used += read;
+                        }
+                        if (used != prefix.Length || !prefix.AsSpan(0, 7).SequenceEqual("%PDF-1."u8) ||
+                            prefix[7] is < (byte)'0' or > (byte)'7' || prefix[8] is not ((byte)'\r' or (byte)'\n')) continue;
+                        stream.Position = 0;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        _headerPdfs.Add(path);
+                    }
+                    catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
+                    {
+                        RecordUnavailable(path, exception);
+                        continue;
+                    }
+                }
                 PackagePdfFacts facts;
                 try { facts = inspector.Inspect(stream, path, input.Packages.Target.Limits, cancellationToken); }
                 catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
@@ -105,7 +140,7 @@ public sealed class PackagePdfValidator(IPackagePdfInspector inspector, TimeProv
                 cancellationToken.ThrowIfCancellationRequested();
                 _documents.Add(path, facts);
                 _formTemplates.Observe(new(path, facts, _inventory[path].Sha256));
-                _contentProcessing.Observe(new(path, facts, _inventory[path].Sha256),
+                _contentProcessing.Observe(new(path, facts, _inventory[path].Sha256, _headerPdfs.Contains(path)),
                     input.Packages.Target.Limits.MaxXmlFindings - 1 - _findings.Count - _contentProcessing.FindingCount - _fontEmbedding.FindingCount - _version.FindingCount - _linearization.FindingCount - _openingView.FindingCount - _annotations.FindingCount - _imageOnly.FindingCount - _brokenBookmarks.FindingCount - _corruptBookmarks.FindingCount - _bookmarkPages.FindingCount - _multipleActions.FindingCount - _externalBookmarks.FindingCount - _inactiveBookmarks.FindingCount - _nonRelativeBookmarks.FindingCount - _bookmarkZoom.FindingCount - _brokenHyperlinks.FindingCount - _corruptHyperlinks.FindingCount - _hyperlinkPages.FindingCount - _multipleHyperlinkActions.FindingCount - _externalHyperlinks.FindingCount - _inactiveHyperlinks.FindingCount - _nonRelativeHyperlinks.FindingCount - _hyperlinkZoom.FindingCount);
                 _fontEmbedding.Observe(new(path, facts, _inventory[path].Sha256),
                     input.Packages.Target.Limits.MaxXmlFindings - 1 - _findings.Count - _contentProcessing.FindingCount - _fontEmbedding.FindingCount - _version.FindingCount - _linearization.FindingCount - _openingView.FindingCount - _annotations.FindingCount - _imageOnly.FindingCount - _brokenBookmarks.FindingCount - _corruptBookmarks.FindingCount - _bookmarkPages.FindingCount - _multipleActions.FindingCount - _externalBookmarks.FindingCount - _inactiveBookmarks.FindingCount - _nonRelativeBookmarks.FindingCount - _bookmarkZoom.FindingCount - _brokenHyperlinks.FindingCount - _corruptHyperlinks.FindingCount - _hyperlinkPages.FindingCount - _multipleHyperlinkActions.FindingCount - _externalHyperlinks.FindingCount - _inactiveHyperlinks.FindingCount - _nonRelativeHyperlinks.FindingCount - _hyperlinkZoom.FindingCount);
@@ -161,6 +196,7 @@ public sealed class PackagePdfValidator(IPackagePdfInspector inspector, TimeProv
 
         private void RecordUnavailable(string path, Exception exception)
         {
+            _contentProcessing.MarkUnavailable(path);
             _documents.Add(path, null);
             Add("PDF-READABLE", CheckStatus.NotEvaluated, "PDF_INSPECTOR_FAILED", "PDF inspection failed: " + exception.Message, Location(path));
             foreach (var rule in RuleIds.Where(rule => rule != "PDF-READABLE"))
@@ -333,7 +369,7 @@ public sealed class PackagePdfValidator(IPackagePdfInspector inspector, TimeProv
         public void Terminal(string code, string message) => _findings.Add(new("PDF-READABLE", CheckStatus.NotEvaluated, ValidationSeverity.Error, code, message, new()));
         public PackagePdfInspection Finish()
         {
-            var hasPdf = _inventory.Keys.Any(path => path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase));
+            var hasPdf = _headerPdfs.Count > 0 || _inventory.Keys.Any(path => path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase));
             var checks = RuleIds.Select(rule =>
             {
                 var findings = _findings.Where(finding => finding.RuleId == rule).ToArray();
@@ -387,7 +423,8 @@ public sealed class PackagePdfValidator(IPackagePdfInspector inspector, TimeProv
             if (nonRelativeHyperlinks is not null) checks = checks.Append(nonRelativeHyperlinks);
             var hyperlinkZoom = _hyperlinkZoom.Finish(Incomplete);
             if (hyperlinkZoom is not null) checks = checks.Append(hyperlinkZoom);
-            return new(files, inspectorVersion, _documents.Select(pair => new PackagePdfDocument(pair.Key, pair.Value, _inventory[pair.Key].Sha256)), _links, checks, _formTemplates.Matches, _formTemplates.Fields);
+            return new(files, inspectorVersion, _documents.Select(pair => new PackagePdfDocument(pair.Key, pair.Value, _inventory[pair.Key].Sha256,
+                _headerPdfs.Contains(pair.Key))), _links, checks, _formTemplates.Matches, _formTemplates.Fields);
         }
         private static ValidationLocation Location(string path) => new(path.Split('/')[0], path);
     }

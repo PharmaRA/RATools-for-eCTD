@@ -17,6 +17,206 @@ public sealed class FdaPdfContentProcessingRuleTests
     private const string RuleId = "FDA47-3102";
 
     [Theory]
+    [InlineData("renamed-valid", CheckStatus.Pass)]
+    [InlineData("renamed-broken", CheckStatus.Fail)]
+    [InlineData("renamed-text", CheckStatus.NotApplicable)]
+    public async Task PdfContentIsDiscoveredWithoutPdfExtension(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario);
+        var result = await new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(expected, check.Status);
+        if (scenario == "renamed-text") Assert.Empty(result.Documents);
+        else
+        {
+            var document = Assert.Single(result.Documents);
+            Assert.Equal("0001/report.bin", document.LogicalPath);
+            Assert.Equal(fixture.Input.Packages.Target.Manifest.Files.Single(file => file.LogicalPath == document.LogicalPath).Sha256,
+                document.CapturedSha256);
+            Assert.Equal(expected == CheckStatus.Fail ? PdfContentProcessingStatus.InvalidContent : PdfContentProcessingStatus.Processed,
+                document.Facts!.ContentProcessing);
+        }
+    }
+
+    [Theory]
+    [InlineData("%PDF-1.0\n", true)]
+    [InlineData("%PDF-1.7\r", true)]
+    [InlineData("%PDF-1.4\r\n", true)]
+    [InlineData("%PDF-1.4", false)]
+    [InlineData("%PDF-1.4x", false)]
+    [InlineData("%PDF-1.8\n", false)]
+    [InlineData("%PDF-2.0\n", false)]
+    [InlineData(" %PDF-1.4\n", false)]
+    [InlineData("%pdf-1.4\n", false)]
+    public async Task HeaderDiscoveryRequiresAnExactBoundedFirstLine(string header, bool expected)
+    {
+        var fixture = await Fixture("renamed-broken", renamedBytes: Encoding.ASCII.GetBytes(header));
+        var inspector = new CountingInspector();
+        var result = await new PackagePdfValidator(inspector, standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
+        Assert.Equal(expected ? 1 : 0, inspector.Calls);
+        Assert.Equal(expected ? CheckStatus.Fail : CheckStatus.NotApplicable, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        if (expected) Assert.True(Assert.Single(result.Documents).HasPdfHeader);
+    }
+
+    [Theory]
+    [InlineData(true, true, CheckStatus.Fail)]
+    [InlineData(false, true, CheckStatus.NotEvaluated)]
+    [InlineData(true, false, CheckStatus.NotEvaluated)]
+    public async Task RenamedContentRequiresIndependentHeaderAndCaptureFacts(bool header, bool hash, CheckStatus expected)
+    {
+        var fixture = await Fixture("renamed-broken");
+        var file = fixture.Input.Packages.Target.Manifest.Files.Single(item => item.LogicalPath == "0001/report.bin");
+        var document = new PackagePdfDocument(file.LogicalPath, FailureFacts(PdfContentProcessingStatus.InvalidContent),
+            hash ? file.Sha256 : new string('f', 64), header);
+        var result = Direct(fixture, [document])!;
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(expected == CheckStatus.Fail ? 1 : 0, result.Findings.Count);
+    }
+
+    [Theory]
+    [InlineData("short-read", CheckStatus.NotEvaluated)]
+    [InlineData("io", CheckStatus.NotEvaluated)]
+    [InlineData("unseekable", CheckStatus.NotEvaluated)]
+    [InlineData("input-change", CheckStatus.NotEvaluated)]
+    [InlineData("cancel-return", CheckStatus.NotEvaluated)]
+    [InlineData("cancel-io", CheckStatus.NotEvaluated)]
+    public async Task HeaderDiscoveryPreservesReadAndTerminalBoundaries(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture("renamed-valid");
+        var capture = (Capture)fixture.Input.Packages.Target;
+        using var cancellation = new CancellationTokenSource();
+        capture.ProbeStream = bytes => new ProbeStream(bytes, scenario, cancellation);
+        var validator = new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context);
+        if (scenario == "input-change")
+            await Assert.ThrowsAsync<PackageInputChangedException>(() => validator.InspectAsync(fixture.Input, fixture.Files));
+        else if (scenario.StartsWith("cancel-", StringComparison.Ordinal))
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => validator.InspectAsync(fixture.Input, fixture.Files, cancellation.Token));
+        else
+        {
+            var result = await validator.InspectAsync(fixture.Input, fixture.Files);
+            var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+            Assert.True(expected == check.Status, string.Join("; ", result.Documents.Select(document =>
+                $"header={document.HasPdfHeader}, processing={document.Facts?.ContentProcessing}, error={document.Facts?.Basics.ParseError}")));
+            Assert.Empty(Assert.Single(result.Checks, item => item.RuleId == RuleId).Findings);
+            if (scenario == "short-read")
+            {
+                var document = Assert.Single(result.Documents);
+                Assert.True(document.HasPdfHeader);
+                Assert.Equal(PdfContentProcessingStatus.Unknown, document.Facts!.ContentProcessing);
+                Assert.NotNull(document.Facts.Basics.ParseError);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task HeaderDiscoveryAccumulatesShortReadsBeforeRewindingForInspector()
+    {
+        var fixture = await Fixture("renamed-valid");
+        var capture = (Capture)fixture.Input.Packages.Target;
+        using var cancellation = new CancellationTokenSource();
+        ProbeStream? stream = null;
+        capture.ProbeStream = bytes => stream = new ProbeStream(bytes, "short-read", cancellation);
+        var inspector = new CountingInspector();
+        var result = await new PackagePdfValidator(inspector, standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
+        Assert.Equal(9, stream!.Reads);
+        Assert.Equal(1, inspector.Calls);
+        Assert.True(Assert.Single(result.Documents).HasPdfHeader);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("renamed-valid", CheckStatus.NotEvaluated)]
+    [InlineData("renamed-broken", CheckStatus.Fail)]
+    public async Task RenamedPdfReportPreservesFailuresAndPartialCoverage(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario);
+        var result = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.True(Assert.Single(result.Pdf.Documents).HasPdfHeader);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(expected, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Fact]
+    public async Task HeaderDiscoveryFailureDoesNotHideAnAlreadyKnownPdfFailure()
+    {
+        var fixture = await Fixture("renamed-mixed");
+        var capture = (Capture)fixture.Input.Packages.Target;
+        capture.ProbeStream = _ => throw new IOException("Unavailable candidate.");
+        var result = await new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal("0001/known.pdf", Assert.Single(Assert.Single(result.Checks, item => item.RuleId == RuleId).Findings).Location.LogicalPath);
+    }
+
+    [Fact]
+    public async Task HeaderDiscoveryStillVerifiesCapturedInputAfterInspection()
+    {
+        var fixture = await Fixture("renamed-valid");
+        var capture = (Capture)fixture.Input.Packages.Target;
+        var verifications = 0;
+        capture.Verify = () => { if (++verifications == 2) throw new PackageInputChangedException("Changed captured bytes."); };
+        await Assert.ThrowsAsync<PackageInputChangedException>(() => new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, fixture.Files));
+        Assert.Equal(2, verifications);
+    }
+
+    [Fact]
+    public async Task HeaderDiscoveryReadBudgetCannotPublishIncompleteEvidence()
+    {
+        var fixture = await Fixture("renamed-valid");
+        var capture = (Capture)fixture.Input.Packages.Target;
+        using var cancellation = new CancellationTokenSource();
+        capture.ProbeStream = bytes => new ProbeStream(bytes, "limit", cancellation);
+        var result = await new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Contains(result.Checks.SelectMany(item => item.Findings), finding => finding.Code == "PDF_INSPECTION_LIMIT");
+        Assert.DoesNotContain(result.Documents, document => document.HasPdfHeader);
+    }
+
+    [Fact]
+    public async Task HeaderDiscoveryExhaustionDoesNotClaimNoPdfExists()
+    {
+        var baseline = await Fixture("renamed-text");
+        var limit = baseline.Input.Packages.Target.Manifest.Files.Count + baseline.Files.References.Count * 2 + 1;
+        var fixture = await Fixture("renamed-text", limits: new() { MaxPdfObjects = limit });
+        var inspector = new CountingInspector();
+        var result = await new PackagePdfValidator(inspector, standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
+        Assert.Equal(0, inspector.Calls);
+        Assert.Contains(result.Checks.SelectMany(item => item.Findings), finding => finding.Code == "PDF_INSPECTION_LIMIT");
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    private sealed class CountingInspector : IPackagePdfInspector
+    {
+        public string EngineVersion => "header-discovery-fixture";
+        public int Calls { get; private set; }
+        public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.Equal("0001/report.bin", logicalPath);
+            Assert.Equal(0, stream.Position);
+            Calls++;
+            return FailureFacts(PdfContentProcessingStatus.InvalidContent);
+        }
+    }
+
+    private sealed class ProbeStream(byte[] bytes, string scenario, CancellationTokenSource cancellation) : MemoryStream(bytes, false)
+    {
+        public int Reads { get; private set; }
+        public override bool CanSeek => scenario != "unseekable";
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            Reads++;
+            if (scenario == "limit") throw new PdfInspectionLimitException("Header discovery work allowance.");
+            if (scenario == "input-change") throw new PackageInputChangedException("Changed during header read.");
+            if (scenario is "cancel-return" or "cancel-io") cancellation.Cancel();
+            if (scenario is "io" or "cancel-io") throw new IOException("Unavailable header bytes.");
+            return base.Read(buffer, offset, scenario == "short-read" ? Math.Min(1, count) : count);
+        }
+    }
+
+    [Theory]
     [InlineData("valid", PdfContentProcessingStatus.Processed)]
     [InlineData("broken", PdfContentProcessingStatus.InvalidContent)]
     [InlineData("io", PdfContentProcessingStatus.InputUnavailable)]
@@ -275,7 +475,8 @@ public sealed class FdaPdfContentProcessingRuleTests
         => FdaPdfContentProcessingRule.Inspect(fixture.Input, fixture.Files, documents, fixture.Context, remaining, token, progress);
     private sealed record FixtureData(PackageDeliveryInput Input, PackageFileInspection Files, PackageStandardsContext Context);
 
-    private static async Task<FixtureData> Fixture(string scenario, string? date = "2026-11-25", bool missingSource = false)
+    private static async Task<FixtureData> Fixture(string scenario, string? date = "2026-11-25", bool missingSource = false,
+        byte[]? renamedBytes = null, PackageReadLimits? limits = null)
     {
         var snapshot = await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(), new FdaEctd322StandardsProfileProvider()).CaptureAsync("us-fda-ectd-3.2.2");
         if (missingSource)
@@ -285,7 +486,7 @@ public sealed class FdaPdfContentProcessingRuleTests
             snapshot = StandardsProfileSnapshot.Create(snapshot.Descriptor with { Provenance = snapshot.Descriptor.Provenance.Where(item => item.Sha256 != hash).ToArray() }, snapshot.Resources.Where(item => item.Sha256 != hash), snapshot.AcquiredUtc);
         }
         var context = PackageStandardsContext.FromSnapshot(snapshot, selectionDate: date is null ? null : DateOnly.Parse(date, System.Globalization.CultureInfo.InvariantCulture));
-        var target = new Capture(scenario); var packages = new PackageInputSet(target, new(target.Manifest.ApplicationId, "0001", []), []);
+        var target = new Capture(scenario, renamedBytes, limits); var packages = new PackageInputSet(target, new(target.Manifest.ApplicationId, "0001", []), []);
         var lifecycle = await new PackageLifecycleInspector(standards: context).InspectAsync(packages, PackageValidationCatalog.UsProfile);
         var input = new PackageDeliveryInput(packages);
         var files = await new PackageFileInspector(standards: context).InspectAsync(input, lifecycle);
@@ -297,28 +498,35 @@ public sealed class FdaPdfContentProcessingRuleTests
     {
         private readonly Dictionary<string, byte[]> _files;
         private readonly string _scenario;
-        public Capture(string scenario)
+        public Capture(string scenario, byte[]? renamedBytes = null, PackageReadLimits? limits = null)
         {
             _scenario = scenario;
+            Limits = limits ?? new();
             var app = Guid.NewGuid();
             var original = new PackageRegionalInspectionTests.MemoryInput(app, "0001", Fda47AttributeRulesTests.Valid(), PackageValidationCatalog.UsProfile);
             _files = original.Manifest.Files.Where(file => !file.LogicalPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).ToDictionary(file => file.LogicalPath, file => { using var stream = original.OpenRead(file.LogicalPath); using var output = new MemoryStream(); stream.CopyTo(output); return output.ToArray(); }, StringComparer.Ordinal);
-            if (scenario != "no-pdf") _files["0001/report.pdf"] = scenario == "valid" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]") : Encoding.ASCII.GetBytes("not a pdf");
+            if (scenario.StartsWith("renamed-", StringComparison.Ordinal))
+                _files["0001/report.bin"] = renamedBytes ?? (scenario == "renamed-valid" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]") :
+                    Encoding.ASCII.GetBytes(scenario == "renamed-broken" ? "%PDF-1.4\ninvalid object structure" : "ordinary text"));
+            else if (scenario != "no-pdf") _files["0001/report.pdf"] = scenario == "valid" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]") : Encoding.ASCII.GetBytes("not a pdf");
             if (scenario == "two-pdf") _files["0001/z-other.pdf"] = Encoding.ASCII.GetBytes("not a pdf");
+            if (scenario == "renamed-mixed") _files["0001/known.pdf"] = "not a pdf"u8.ToArray();
             Manifest = new(app, "0001", _files.Select(file => new PackageInputFile(file.Key, file.Value.Length, Convert.ToHexString(SHA256.HashData(file.Value)).ToLowerInvariant(), Convert.ToHexString(MD5.HashData(file.Value)).ToLowerInvariant())), [], [], []);
         }
         public bool InjectFailures { get; set; }
         public Func<string, Exception?>? OpenError { get; set; }
         public Action? Verify { get; set; }
+        public Func<byte[], Stream>? ProbeStream { get; set; }
         public List<string> OpenedPdfPaths { get; } = [];
         public string SourceId => "fda3102";
         public PackageSourceKind SourceKind => PackageSourceKind.Directory;
         public PackageInputManifest Manifest { get; }
         public string? ArchiveSha256 => null;
         public string InputDigest => Manifest.Digest;
-        public PackageReadLimits Limits { get; } = new();
+        public PackageReadLimits Limits { get; }
         public Stream OpenRead(string path)
         {
+            if (InjectFailures && path == "0001/report.bin" && ProbeStream is not null) return ProbeStream(_files[path]);
             if (InjectFailures && path.EndsWith(".pdf", StringComparison.Ordinal))
             {
                 OpenedPdfPaths.Add(path);

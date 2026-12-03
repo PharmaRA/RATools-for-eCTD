@@ -12,6 +12,55 @@ namespace RATools.Tests.PackageValidation;
 public sealed class FdaPdfHistoricalContentProcessingTests
 {
     private const string RuleId = "FDA47-3102";
+
+    [Theory]
+    [InlineData("renamed-valid", CheckStatus.Pass)]
+    [InlineData("renamed-broken", CheckStatus.Fail)]
+    [InlineData("renamed-unreferenced", CheckStatus.NotApplicable)]
+    public async Task RenamedHistoricalPdfRequiresAnExactCurrentLeaf(string scenario, CheckStatus expected)
+    {
+        var fixture = await Fixture(scenario);
+        var result = await new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, fixture.Files);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(expected, check.Status);
+        if (scenario == "renamed-unreferenced") Assert.DoesNotContain(result.Documents, document => document.LogicalPath == "0000/report.dat");
+        else Assert.Contains(result.Documents, document => document.LogicalPath == "0000/report.dat");
+        if (expected == CheckStatus.Fail)
+        {
+            var finding = Assert.Single(check.Findings);
+            Assert.Equal("historical-pdf", finding.Location.LeafId);
+            Assert.Contains(finding.Location.Files!, file => file.LogicalPath == "0000/report.dat" && file.SourceId == fixture.Input.Packages.Sequences["0000"].SourceId);
+        }
+    }
+
+    [Theory]
+    [InlineData("duplicate-reference")]
+    [InlineData("wrong-resolved")]
+    [InlineData("wrong-location")]
+    [InlineData("missing-node")]
+    [InlineData("not-exists")]
+    [InlineData("query")]
+    public async Task RenamedHistoricalPdfDiscoveryRequiresBoundReference(string variant)
+    {
+        var fixture = await Fixture("renamed-broken");
+        var original = Assert.Single(fixture.Files.References, item => item.Location.LeafId == "historical-pdf");
+        var changed = variant switch
+        {
+            "wrong-resolved" => original with { Resolved = original.Resolved! with { LogicalPath = "0000/other.dat" } },
+            "wrong-location" => original with { Location = original.Location with { LogicalPath = "0001/other.xml" } },
+            "missing-node" => original with { Location = original.Location with { NodePath = null } },
+            "not-exists" => original with { Exists = false },
+            "query" => original with { Reference = "../0000/report.dat?version=1" },
+            _ => original
+        };
+        var references = fixture.Files.References.Select(item => item == original ? changed : item);
+        if (variant == "duplicate-reference") references = references.Append(changed);
+        var files = new PackageFileInspection(fixture.Input, fixture.Lifecycle, references, fixture.Files.Checks);
+        var result = await new PackagePdfValidator(new PdfPigPackageInspector(), standards: fixture.Context).InspectAsync(fixture.Input, files);
+        Assert.DoesNotContain(result.Documents, document => document.LogicalPath == "0000/report.dat");
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
     private static readonly Lazy<Task<PackageStandardsContext>> Context = new(async () =>
         PackageStandardsContext.FromSnapshot(await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(),
             new FdaEctd322StandardsProfileProvider()).CaptureAsync("us-fda-ectd-3.2.2"), selectionDate: new(2026, 11, 26)));
@@ -154,10 +203,10 @@ public sealed class FdaPdfHistoricalContentProcessingTests
         Assert.All(lifecycle.XmlInspections.SelectMany(xml => xml.Backbones), document => Assert.Equal(CheckStatus.Pass, document.DtdStatus));
         var input = new PackageDeliveryInput(packages);
         var files = await new PackageFileInspector(standards: context).InspectAsync(input, lifecycle);
-        if (scenario != "unreferenced")
+        if (scenario is not ("unreferenced" or "renamed-unreferenced"))
         {
             var reference = Assert.Single(files.References, item => item.SourceLogicalPath == "0001/index.xml" && item.Location.LeafId == "historical-pdf");
-            Assert.Equal("0000/report.pdf", reference.Resolved?.LogicalPath);
+            Assert.Equal(scenario.StartsWith("renamed-", StringComparison.Ordinal) ? "0000/report.dat" : "0000/report.pdf", reference.Resolved?.LogicalPath);
             Assert.Equal(history is not null && scenario != "file-missing", reference.Exists);
         }
         return new(input, files, context, lifecycle);
@@ -177,8 +226,11 @@ public sealed class FdaPdfHistoricalContentProcessingTests
             var regionalLeaf = index.Descendants("leaf").Single();
             regionalLeaf.SetAttributeValue("checksum", new string('0', 32));
             regionalLeaf.SetAttributeValue("checksum-type", "md5");
-            if (sequence == "0000" && scenario != "file-missing") _files["0000/report.pdf"] = scenario == "valid" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]") : "not a pdf"u8.ToArray();
-            if (sequence == "0001" && scenario != "unreferenced")
+            if (sequence == "0000" && scenario != "file-missing")
+                _files[scenario.StartsWith("renamed-", StringComparison.Ordinal) ? "0000/report.dat" : "0000/report.pdf"] =
+                    scenario is "valid" or "renamed-valid" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]") :
+                    scenario.StartsWith("renamed-", StringComparison.Ordinal) ? "%PDF-1.4\ninvalid object structure"u8.ToArray() : "not a pdf"u8.ToArray();
+            if (sequence == "0001" && scenario is not ("unreferenced" or "renamed-unreferenced"))
             {
                 index.Root!.Add(new XElement("m2-common-technical-document-summaries", new XElement("m2-5-clinical-overview",
                     new XElement("leaf", new XAttribute("ID", "historical-pdf"), new XAttribute("operation", "new"),
@@ -186,7 +238,7 @@ public sealed class FdaPdfHistoricalContentProcessingTests
                         new XAttribute(XName.Get("href", "http://www.w3c.org/1999/xlink"), scenario switch
                         {
                             "encoded" => "../0000/re%70ort.pdf", "fragment" => "../0000/report.pdf#page=1",
-                            "query" => "../0000/report.pdf?version=1", _ => "../0000/report.pdf"
+                            "query" => "../0000/report.pdf?version=1", _ => scenario.StartsWith("renamed-", StringComparison.Ordinal) ? "../0000/report.dat" : "../0000/report.pdf"
                         }), new XElement("title", "Historical report")))));
                 if (scenario == "two-owners")
                 {

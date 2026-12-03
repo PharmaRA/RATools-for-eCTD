@@ -39,6 +39,7 @@ internal static class FdaPdfContentProcessingRule
         private readonly Action<RuleCheckResult>? _progress;
         private sealed record ExpectedPdf(PackageInputFile File, ValidationLocation Location);
         private readonly Dictionary<string, ExpectedPdf> _expected = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, ExpectedPdf> _candidates = new(StringComparer.Ordinal);
         private readonly HashSet<string> _observed = new(StringComparer.Ordinal);
         private readonly List<ValidationFinding> _findings = [];
         private readonly ValidationRuleDescriptor? _rule;
@@ -46,6 +47,7 @@ internal static class FdaPdfContentProcessingRule
         private bool _incomplete;
         private int _work;
         public int FindingCount => _findings.Count;
+        internal IEnumerable<string> HeaderCandidates => _terminal is null ? _candidates.Keys : [];
 
         internal Inspection(PackageDeliveryInput input, PackageFileInspection files, PackageStandardsContext context,
             CancellationToken token, Action<RuleCheckResult>? progress = null)
@@ -70,8 +72,8 @@ internal static class FdaPdfContentProcessingRule
             {
                 token.ThrowIfCancellationRequested(); if (_work-- <= 0) return;
                 if (!currentFiles.Add(file.LogicalPath)) return;
-                if (!file.LogicalPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!_expected.TryAdd(file.LogicalPath, new(file, new(target.Manifest.SequenceNumber, file.LogicalPath,
+                var inventory = file.LogicalPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? _expected : _candidates;
+                if (!inventory.TryAdd(file.LogicalPath, new(file, new(target.Manifest.SequenceNumber, file.LogicalPath,
                     FieldPath: "pdf-content", Files: [new(target.SourceId, file.LogicalPath)])))) return;
             }
             var references = new Dictionary<(string Source, string? Node), int>();
@@ -91,7 +93,7 @@ internal static class FdaPdfContentProcessingRule
                 PackageReference resolved;
                 try { resolved = PackageLogicalPath.ResolveReference(reference.SourceLogicalPath, reference.Reference); }
                 catch (ArgumentException) { _incomplete = true; continue; }
-                if (resolved.LogicalPath is not { } path || !path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || path.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (resolved.LogicalPath is not { } path || path.StartsWith(prefix, StringComparison.Ordinal)) continue;
                 if (reference.Resolved != resolved || resolved.Query is not null || resolved.ExternalUri is not null || !reference.Exists ||
                     !currentFiles.Contains(reference.SourceLogicalPath) || reference.Location.LogicalPath != reference.SourceLogicalPath ||
                     reference.Location.SequenceNumber != target.Manifest.SequenceNumber || string.IsNullOrEmpty(reference.Location.NodePath) ||
@@ -112,7 +114,8 @@ internal static class FdaPdfContentProcessingRule
                 }
                 if (ambiguousHistory.Contains(sequence) || !capturedFiles.TryGetValue(path, out var captured))
                 { _incomplete = true; continue; }
-                _expected.TryAdd(path, new(captured, reference.Location with
+                var inventory = path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? _expected : _candidates;
+                inventory.TryAdd(path, new(captured, reference.Location with
                 {
                     FieldPath = "pdf-content",
                     Files = [new(target.SourceId, reference.SourceLogicalPath), new(capture.SourceId, path, true)]
@@ -127,6 +130,12 @@ internal static class FdaPdfContentProcessingRule
             if (_rule is null || _terminal is not null) return;
             _token.ThrowIfCancellationRequested();
             if (_work-- <= 0) { _incomplete = true; return; }
+            if (!_expected.ContainsKey(document.LogicalPath) && _candidates.TryGetValue(document.LogicalPath, out var candidate))
+            {
+                if (!document.HasPdfHeader || document.CapturedSha256 != candidate.File.Sha256)
+                { _incomplete = true; return; }
+                _expected.Add(document.LogicalPath, candidate);
+            }
             if (!_expected.TryGetValue(document.LogicalPath, out var expected)) return;
             if (!_observed.Add(document.LogicalPath) || document.CapturedSha256 != expected.File.Sha256 || document.Facts is not { } facts)
             { _incomplete = true; return; }
@@ -143,12 +152,16 @@ internal static class FdaPdfContentProcessingRule
         }
 
         internal void MarkIncomplete() => _incomplete = true;
+        internal void MarkUnavailable(string path)
+        {
+            if (_expected.ContainsKey(path) || _candidates.ContainsKey(path)) _incomplete = true;
+        }
         internal RuleCheckResult? Finish(bool interrupted)
         {
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : interrupted || _incomplete || _observed.Count != _expected.Count ? CheckStatus.NotEvaluated : _expected.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.Pass,
-                "Checked typed current PDF outcomes and exact current leaf references to selected historical PDF files. Unreferenced history is excluded; unavailable or inconsistent references remain unknown. Legacy parse messages and encrypted/input/limit/unsupported failures do not prove corruption. Other reference scopes, non-PDF-named content, complete parser qualification and isolation remain incomplete.", _findings.ToArray());
+                "Checked typed current PDF outcomes and exact current leaf references to selected historical files, including non-PDF filenames with an observed canonical PDF 1.0-1.7 header bound to the capture. Unreferenced history is excluded; unavailable or inconsistent references remain unknown. Legacy parse messages and encrypted/input/limit/unsupported failures do not prove corruption. Other header forms, reference scopes, complete parser qualification and isolation remain incomplete.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string message) => new(RuleId, CheckStatus.NotEvaluated, message);
