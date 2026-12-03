@@ -18,6 +18,92 @@ public sealed class FdaPdfVersionRuleTests
     private const string RuleId = "FDA47-5035";
 
     [Theory]
+    [InlineData("1.3", "/Version null", CheckStatus.Fail)]
+    [InlineData("1.7", "/Version null", CheckStatus.Pass)]
+    [InlineData("1.3", "/Extensions null", CheckStatus.Fail)]
+    [InlineData("1.7", "/Extensions null", CheckStatus.Pass)]
+    [InlineData("1.3", "/Metadata null", CheckStatus.Fail)]
+    [InlineData("1.7", "/Metadata null", CheckStatus.Pass)]
+    [InlineData("1.3", "/Version null /Extensions null /Metadata null", CheckStatus.Fail)]
+    [InlineData("1.7", "/Version null /Extensions null /Metadata null", CheckStatus.Pass)]
+    [InlineData("1.3", "/Version /1.7 /Extensions null /Metadata null", CheckStatus.Pass)]
+    [InlineData("1.3", "/Version 7 0 R /Extensions null /Metadata null", CheckStatus.Pass)]
+    public async Task UniqueOriginalDirectNullEntryMeansAbsent(string header, string catalog, CheckStatus expected)
+    {
+        var result = await Run(await Fixture(Build(header, catalog, "/1.7")));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.NotNull(facts.VersionDeclaration);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(expected, check.Status);
+        if (expected == CheckStatus.Fail) Assert.Equal(header, Assert.Single(check.Findings).Actual);
+        else Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("/Version /1.7 /Version null")]
+    [InlineData("/Version null /Version /1.7")]
+    [InlineData("/Version null /Ver#73ion null")]
+    [InlineData("/Extensions << >> /Extensions null")]
+    [InlineData("/Metadata null /Metadata null")]
+    [InlineData("/Version 7 0 R")]
+    [InlineData("/Extensions 7 0 R")]
+    [InlineData("/Metadata 7 0 R")]
+    [InlineData("/Extensions false")]
+    [InlineData("/Metadata (null)")]
+    public async Task UnqualifiedNullLikeValuesDoNotMeanOmission(string catalog)
+    {
+        var result = await Run(await Fixture(Build("1.3", catalog, "null")));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+
+    [Theory]
+    [InlineData("Version")]
+    [InlineData("Extensions")]
+    [InlineData("Metadata")]
+    public void DirectNullRetainsOriginalKeyPresence(string key)
+    {
+        using var stream = new MemoryStream(Build("1.3", "/" + key + " null"));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Equal(new PdfVersionDeclaration("1.3", key == "Version", key == "Extensions", key == "Metadata", null,
+            key == "Version", key == "Extensions", key == "Metadata"), facts.VersionDeclaration);
+    }
+
+    [Theory]
+    [InlineData("version-presence")]
+    [InlineData("version-name")]
+    [InlineData("extensions-presence")]
+    [InlineData("metadata-presence")]
+    public async Task ContradictoryNullFactsRemainUnknown(string scenario)
+    {
+        var fixture = await Fixture(Build("1.3"));
+        var file = Assert.Single(fixture.Input.Packages.Target.Manifest.Files, item => item.LogicalPath == "0001/report.pdf");
+        var declaration = new PdfVersionDeclaration("1.3", scenario == "version-name", false, false,
+            scenario == "version-name" ? "1.7" : null, scenario.StartsWith("version-", StringComparison.Ordinal),
+            scenario == "extensions-presence", scenario == "metadata-presence");
+        var basics = new PdfInspectionResult("1.3", false, false, true, true, [], false, [], PageCount: 1);
+        var facts = new PackagePdfFacts(basics, [], [], true, true, contentProcessing: PdfContentProcessingStatus.Processed,
+            versionDeclaration: declaration);
+        var run = new FdaPdfVersionRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        run.Observe(new(file.LogicalPath, facts, file.Sha256), 10);
+        Assert.Equal(CheckStatus.NotEvaluated, run.Finish(false)!.Status);
+    }
+
+    [Fact]
+    public async Task DirectNullComponentPassStillReportsPartialCoverage()
+    {
+        var fixture = await Fixture(Build("1.7", "/Version null /Extensions null /Metadata null"));
+        var result = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(CheckStatus.Pass, Assert.Single(result.Pdf.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
     [InlineData("1.3", "1.4")]
     [InlineData("1.3", "1.7")]
     [InlineData("1.7", "1.4")]
@@ -63,8 +149,8 @@ public sealed class FdaPdfVersionRuleTests
     [InlineData(null, null, "")]
     [InlineData("2026-11-25", "2b390199bebb1b7cde65926d027120ae576ca304f2628950cc51d2c9e4a3ab8c", "")]
     [InlineData("2026-11-25", "113faa128d34ca5c2b99184da2cf4da2e4359403204289892720c1f73afcae2a", "")]
-    [InlineData("2026-11-25", null, "/Extensions null")]
-    [InlineData("2026-11-25", null, "/Metadata null")]
+    [InlineData("2026-11-25", null, "/Extensions << >>")]
+    [InlineData("2026-11-25", null, "/Metadata 8 0 R")]
     public async Task IndirectVersionKeepsPolicyAndOrdinaryPdfGates(string? date, string? missingHash, string extra)
     {
         var result = await Run(await Fixture(Build("1.3", "/Version 7 0 R " + extra, "/1.7"), date, missingHash));
@@ -125,7 +211,7 @@ public sealed class FdaPdfVersionRuleTests
     }
 
     [Theory]
-    [InlineData("/Version null", null)]
+    [InlineData("/Version false", null)]
     [InlineData("/Version (1.7)", null)]
     [InlineData("/Version 1.7", null)]
     [InlineData("/Version 99 0 R", null)]
@@ -133,8 +219,8 @@ public sealed class FdaPdfVersionRuleTests
     [InlineData("/Version /1.30", "1.30")]
     [InlineData("/Version /2.0", "2.0")]
     [InlineData("/Version /1.3", "1.3")]
-    [InlineData("/Version /1.7 /Extensions null", "1.7")]
-    [InlineData("/Version /1.7 /Metadata null", "1.7")]
+    [InlineData("/Version /1.7 /Extensions << >>", "1.7")]
+    [InlineData("/Version /1.7 /Metadata 7 0 R", "1.7")]
     public async Task UnqualifiedCatalogValuesAreNotOrdinaryVersionEvidence(string catalog, string? rawName)
     {
         var result = await Run(await Fixture(Build("1.3", catalog)));
@@ -319,9 +405,9 @@ public sealed class FdaPdfVersionRuleTests
     [InlineData("1.3", "/Version /1.7", CheckStatus.Pass)]
     [InlineData("1.7", "/Version /2.0", CheckStatus.NotEvaluated)]
     [InlineData("1.7", "/Version (2.0)", CheckStatus.NotEvaluated)]
-    [InlineData("1.7", "/Version null", CheckStatus.NotEvaluated)]
+    [InlineData("1.7", "/Version null", CheckStatus.Pass)]
     [InlineData("1.7", "/Extensions << >>", CheckStatus.NotEvaluated)]
-    [InlineData("1.3", "/Metadata null", CheckStatus.NotEvaluated)]
+    [InlineData("1.3", "/Metadata null", CheckStatus.Fail)]
     public async Task DeclaredVersionRequiresUnambiguousOriginalEvidence(string version, string catalog, CheckStatus expected)
     {
         var fixture = await Fixture(Build(version, catalog));
@@ -397,7 +483,8 @@ public sealed class FdaPdfVersionRuleTests
         using var stream = new MemoryStream(Build(version, catalog));
         var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
         Assert.Null(facts.Basics.ParseError);
-        Assert.Equal(new PdfVersionDeclaration(version, overridden, extensions, metadata, overridden ? "1.7" : null), facts.VersionDeclaration);
+        Assert.Equal(new PdfVersionDeclaration(version, overridden, extensions, metadata, overridden ? "1.7" : null,
+            ExtensionsIsNull: extensions, MetadataIsNull: metadata), facts.VersionDeclaration);
     }
 
     [Theory]

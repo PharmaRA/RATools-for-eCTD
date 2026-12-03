@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v88";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v89";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -78,7 +78,10 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 if (!navigation.QualifyVersionCatalog(stream)) return null;
                 return new(System.Text.Encoding.ASCII.GetString(header[5..8]), catalog.ContainsKey(NameToken.Create("Version")),
                     catalog.ContainsKey(NameToken.Create("Extensions")), catalog.ContainsKey(NameToken.Create("Metadata")),
-                    catalog.TryGet(NameToken.Create("Version"), out var declared) ? navigation.ReadVersionName(declared) : null);
+                    catalog.TryGet(NameToken.Create("Version"), out var declared) ? navigation.ReadVersionName(declared) : null,
+                    declared is NullToken,
+                    catalog.TryGet(NameToken.Create("Extensions"), out var extensions) && extensions is NullToken,
+                    catalog.TryGet(NameToken.Create("Metadata"), out var metadata) && metadata is NullToken);
             }
             catch (Exception exception) when (exception is OperationCanceledException or PackageInputChangedException)
             {
