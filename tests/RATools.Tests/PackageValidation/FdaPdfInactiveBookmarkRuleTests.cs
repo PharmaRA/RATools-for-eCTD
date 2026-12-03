@@ -15,6 +15,108 @@ public sealed class FdaPdfInactiveBookmarkRuleTests
     private const string RuleId = "FDA47-5110";
 
     [Theory]
+    [InlineData("/A null")]
+    [InlineData("/Dest null")]
+    [InlineData("/AA null")]
+    [InlineData("/A null /Dest null /AA null /Count 0")]
+    public async Task OriginalDirectNullActivationMeansInactiveLeaf(string properties)
+    {
+        var result = await Run(await Fixture(Build("inactive", properties)));
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Equal("NoActionOrDestination", Assert.Single(check.Findings).Actual);
+    }
+
+    [Theory]
+    [InlineData("/A null /A null")]
+    [InlineData("/A << /S /GoTo /D [3 0 R /Fit] >> /A null")]
+    [InlineData("/A null /#41 null")]
+    [InlineData("/Dest null /Dest [3 0 R /Fit]")]
+    [InlineData("/A 9 0 R")]
+    [InlineData("/A false")]
+    [InlineData("/A (null)")]
+    [InlineData("/A null /SE null")]
+    [InlineData("/A null /Count null")]
+    [InlineData("/A null /Count 1")]
+    [InlineData("/A null /AA << >>")]
+    [InlineData("/A null /First null /Last null")]
+    public async Task NullActivationNeedsUnambiguousLeafEvidence(string properties)
+    {
+        var result = await Run(await Fixture(Build("inactive", properties)));
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        Assert.Empty(Assert.Single(result.Documents).Facts!.InactiveBookmarks);
+    }
+
+    [Theory]
+    [InlineData("/Outlines 7 0 R", "")]
+    [InlineData("", "/First 8 0 R")]
+    public async Task NullActivationRequiresUniqueOriginalTreeEntrypoint(string catalogExtra, string rootExtra)
+    {
+        var result = await Run(await Fixture(Build("inactive", "/A null", catalogExtra, rootExtra)));
+        Assert.Null(Assert.Single(result.Documents).Facts!.Basics.ParseError);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("bad-parent")]
+    [InlineData("no-title")]
+    [InlineData("bad-last")]
+    public async Task NullActivationRetainsCompleteTreeIdentity(string scenario)
+    {
+        var result = await Run(await Fixture(Build(scenario, "/A null")));
+        Assert.Empty(Assert.Single(result.Documents).Facts!.InactiveBookmarks);
+        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("false")]
+    [InlineData("cancel-false")]
+    [InlineData("changed")]
+    public void NullActivationOriginalQualificationIsDefaultClosed(string scenario)
+    {
+        using var stream = new MemoryStream(Build("inactive", "/A null"));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigPackageBookmarkReader(value => value is UglyToad.PdfPig.Tokens.IndirectReferenceToken reference
+            ? document.Structure.GetObject(reference.Data)?.Data : value, new(), cancellation.Token,
+            qualifyNamedDictionary: (_, _) => true, qualifyNamedCatalog: scenario == "default" ? null : () =>
+            {
+                if (scenario == "cancel-false") cancellation.Cancel();
+                if (scenario == "changed") throw new PackageInputChangedException("null-outline-fixture");
+                return false;
+            });
+        if (scenario == "cancel-false") Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Catalog.CatalogDictionary));
+        else if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Catalog.CatalogDictionary));
+        else { reader.Read(document.Structure.Catalog.CatalogDictionary); Assert.Empty(reader.InactiveBookmarks); }
+    }
+
+    [Fact]
+    public async Task NullActivationRetainsAllowanceCancellationAndPartialReport()
+    {
+        var fixture = await Fixture(Build("inactive", "/A null /AA null"));
+        var document = Assert.Single((await Run(fixture)).Documents);
+        foreach (var allowance in new[] { 0, 1 })
+        {
+            var run = new FdaPdfInactiveBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            run.Observe(document, allowance);
+            Assert.Equal(allowance == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, run.Finish(true)!.Status);
+        }
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfInactiveBookmarkRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => cancelled.Observe(document, 1));
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        var report = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(report.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ResolverReturningAfterCancellationCannotDowngradeToUnknown(bool returnOriginal)
@@ -252,8 +354,8 @@ public sealed class FdaPdfInactiveBookmarkRuleTests
     [InlineData("/Count (0)", CheckStatus.NotEvaluated)]
     [InlineData("/Count /Zero", CheckStatus.NotEvaluated)]
     [InlineData("/Count 9 0 R", CheckStatus.NotEvaluated)]
-    [InlineData("/Count 0 /A null", CheckStatus.NotEvaluated)]
-    [InlineData("/Count 0 /Dest null", CheckStatus.NotEvaluated)]
+    [InlineData("/Count 0 /A null", CheckStatus.Fail)]
+    [InlineData("/Count 0 /Dest null", CheckStatus.Fail)]
     [InlineData("/Count 0 /Dest [3 0 R /Fit]", CheckStatus.NotEvaluated)]
     [InlineData("/Count 0 /AA << >>", CheckStatus.NotEvaluated)]
     [InlineData("/Count 0 /SE 9 0 R", CheckStatus.NotEvaluated)]
@@ -306,8 +408,8 @@ public sealed class FdaPdfInactiveBookmarkRuleTests
     [InlineData("inactive", CheckStatus.Fail)]
     [InlineData("dest", CheckStatus.NotEvaluated)]
     [InlineData("action", CheckStatus.NotEvaluated)]
-    [InlineData("null-action", CheckStatus.NotEvaluated)]
-    [InlineData("null-dest", CheckStatus.NotEvaluated)]
+    [InlineData("null-action", CheckStatus.Fail)]
+    [InlineData("null-dest", CheckStatus.Fail)]
     [InlineData("unresolved", CheckStatus.NotEvaluated)]
     [InlineData("unknown-action", CheckStatus.NotEvaluated)]
     [InlineData("aa", CheckStatus.NotEvaluated)]
@@ -475,7 +577,7 @@ public sealed class FdaPdfInactiveBookmarkRuleTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private static byte[] Build(string scenario, string? overrideProperties = null)
+    private static byte[] Build(string scenario, string? overrideProperties = null, string catalogExtra = "", string rootExtra = "")
     {
         const string destination = "/Dest [3 0 R /Fit]";
         if (scenario is "no-outlines" or "page-annotation") return PdfPigPackageInspectorTests.Build(scenario == "page-annotation" ? "" : destination);
@@ -485,8 +587,8 @@ public sealed class FdaPdfInactiveBookmarkRuleTests
             "count-zero" => "/Count 0", "null-children" => "/First null /Last null",
             "parent" => "/First 9 0 R /Last 9 0 R /Count 1", "partial-children" => "/First 9 0 R", _ => "" };
         if (overrideProperties is not null) properties = overrideProperties;
-        return PdfPigPackageInspectorTests.Build(destination, "/Outlines 7 0 R",
-            "<< /Type /Outlines /First 8 0 R /Last " + (scenario == "bad-last" ? "9" : "8") + " 0 R /Count " + (scenario == "parent" ? "2" : "1") + " >>",
+        return PdfPigPackageInspectorTests.Build(destination, "/Outlines 7 0 R " + catalogExtra,
+            "<< /Type /Outlines /First 8 0 R /Last " + (scenario == "bad-last" ? "9" : "8") + " 0 R /Count " + (scenario == "parent" ? "2" : "1") + " " + rootExtra + " >>",
             "<< " + (scenario == "no-title" ? "" : "/Title (bookmark)") + " /Parent " + (scenario == "bad-parent" ? "1" : "7") + " 0 R " + properties + " >>",
             "<< /Title (child) /Parent 8 0 R " + destination + " >>");
     }

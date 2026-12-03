@@ -19,6 +19,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
     private readonly List<PdfBookmarkActionCount> _uriActions = [];
     private readonly List<PdfExternalBookmark> _external = [];
     private readonly List<PdfInactiveBookmark> _inactive = [];
+    private readonly List<PdfInactiveBookmark> _nullInactive = [];
     private readonly List<PdfBookmarkZoom> _zooms = [];
     private readonly List<(IndirectReferenceToken Reference, DictionaryToken Dictionary)> _namedTree = [];
     private bool _complete;
@@ -43,9 +44,13 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             _seen.Add(rootReference.Data);
             if (qualifyNamedDictionary is not null) _namedTree.Add((rootReference, root));
             _complete = Children(root, rootReference, 0);
-            if (_complete && (_uriActions.Count > 0 || _targets.Any(target => target.HasQualifiedNamedDestination)))
+            if (_complete && (_uriActions.Count > 0 || _nullInactive.Count > 0 || _targets.Any(target => target.HasQualifiedNamedDestination)))
             {
-                if (QualifyNamedTree()) _actions.AddRange(_uriActions);
+                if (QualifyNamedTree())
+                {
+                    _actions.AddRange(_uriActions);
+                    _inactive.AddRange(_nullInactive);
+                }
                 else
                 for (var index = 0; index < _targets.Count; index++)
                 {
@@ -104,6 +109,12 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             if (!HasAny(item, "A", "Dest", "AA", "SE", "First", "Last") &&
                 (!HasAny(item, "Count") || Get(item, "Count") is NumericToken { HasDecimalPlaces: false, Long: 0 }))
                 _inactive.Add(new($"outline[{_items}]"));
+            else if (qualifyNamedDictionary is not null && qualifyNamedCatalog is not null &&
+                !HasAny(item, "SE", "First", "Last") &&
+                (!HasAny(item, "Count") || Get(item, "Count") is NumericToken { HasDecimalPlaces: false, Long: 0 }) &&
+                Get(item, "A") is null or NullToken && Get(item, "Dest") is null or NullToken && Get(item, "AA") is null or NullToken &&
+                (Get(item, "A") is NullToken || Get(item, "Dest") is NullToken || Get(item, "AA") is NullToken))
+                _nullInactive.Add(new($"outline[{_items}]"));
             var actionReader = new PdfPigPackageBookmarkActionReader(Resolve, limits, token, allowXyz: true, allowAxisFit: true, allowBoxFit: true,
                 allowFileSpecification: true, resolveFileString: resolveFileString is null ? null : ResolveFileString,
                 resolveFileType: resolveFileType is null ? null : ResolveFileType,
