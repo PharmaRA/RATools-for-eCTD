@@ -4,7 +4,6 @@ using RATools.Domain.PackageValidation;
 
 namespace RATools.Application.PackageValidation;
 
-// A bounded positive exception for a direct identifier-only append; not cumulative STF reconstruction.
 internal static class FdaStfIdentifierRevision
 {
     internal static bool Qualified(BoundStudyTaggingFile current, IReadOnlyList<StfOwnerBinding> owners,
@@ -13,53 +12,66 @@ internal static class FdaStfIdentifierRevision
     {
         tick();
         if (!current.IsTarget || owners.Count != 1 || current.References.Count != 0 || !current.StructureComplete) return false;
+        var revision = current;
         var owner = owners[0];
-        if (owner.Leaf.Operation != "append" || owner.Leaf.Address is not { } address ||
-            !OwnerBound(current, owner, "append", out var modified) || string.IsNullOrEmpty(modified)) return false;
-        LeafAddress previousAddress;
-        try
-        {
-            var reference = PackageLogicalPath.ResolveReference(owner.BackboneLogicalPath, modified);
-            if (reference.LogicalPath is not { } path || reference.Query is not null || string.IsNullOrEmpty(reference.Fragment)) return false;
-            var parts = path.Split('/', 2);
-            if (parts.Length != 2) return false;
-            previousAddress = new(packages.Target.Manifest.ApplicationId, parts[0], parts[1], reference.Fragment);
-        }
-        catch (Exception error) when (error is ArgumentException or System.Xml.XmlException) { return false; }
-        if (string.CompareOrdinal(previousAddress.SequenceNumber, address.SequenceNumber) >= 0) return false;
-        var previous = new List<(BoundStudyTaggingFile Document, StfOwnerBinding Owner)>();
-        foreach (var document in bindings.Documents)
-            foreach (var candidate in document.Owners)
-            { tick(); if (candidate.Leaf.Address == previousAddress) previous.Add((document, candidate)); }
-        if (previous.Count != 1) return false;
-        var prior = previous[0];
-        if (prior.Document.IsTarget || prior.Document.Owners.Count != 1 || !prior.Document.StructureComplete ||
-            !OwnerBound(prior.Document, prior.Owner, "new", out var priorModified) || priorModified is not null ||
-            prior.Owner.Heading != owner.Heading || prior.Owner.Leaf.ContextKey != owner.Leaf.ContextKey) return false;
-        var operations = new List<PackageLifecycleEvent>();
-        foreach (var operation in lifecycle.Events)
+        var visited = new HashSet<LeafAddress>();
+        while (true)
         {
             tick();
-            if (operation.Source.Address == address) operations.Add(operation);
-            else if (operation.Target == previousAddress) return false; // A competing or later selected update is not this direct predecessor.
+            if (revision.References.Count != 0 || !revision.StructureComplete || owner.Leaf.Operation != "append" ||
+                owner.Leaf.Address is not { } address || !visited.Add(address) ||
+                !OwnerBound(revision, owner, "append", out var modified) || string.IsNullOrEmpty(modified)) return false;
+            LeafAddress previousAddress;
+            try
+            {
+                var reference = PackageLogicalPath.ResolveReference(owner.BackboneLogicalPath, modified);
+                if (reference.LogicalPath is not { } path || reference.Query is not null || string.IsNullOrEmpty(reference.Fragment)) return false;
+                var parts = path.Split('/', 2);
+                if (parts.Length != 2) return false;
+                previousAddress = new(packages.Target.Manifest.ApplicationId, parts[0], parts[1], reference.Fragment);
+            }
+            catch (Exception error) when (error is ArgumentException or System.Xml.XmlException) { return false; }
+            if (string.CompareOrdinal(previousAddress.SequenceNumber, address.SequenceNumber) >= 0) return false;
+            var previous = new List<(BoundStudyTaggingFile Document, StfOwnerBinding Owner)>();
+            foreach (var document in bindings.Documents)
+                foreach (var candidate in document.Owners)
+                { tick(); if (candidate.Leaf.Address == previousAddress) previous.Add((document, candidate)); }
+            if (previous.Count != 1) return false;
+            var prior = previous[0];
+            var priorOperation = prior.Owner.Leaf.Operation;
+            if (prior.Document.IsTarget || prior.Document.Owners.Count != 1 || !prior.Document.StructureComplete ||
+                priorOperation is not ("new" or "append") || !OwnerBound(prior.Document, prior.Owner, priorOperation, out _) ||
+                prior.Owner.Heading != owner.Heading || prior.Owner.Leaf.ContextKey != owner.Leaf.ContextKey) return false;
+            var operations = new List<PackageLifecycleEvent>();
+            foreach (var operation in lifecycle.Events)
+            {
+                tick();
+                if (operation.Source.Address == address) operations.Add(operation);
+                else if (operation.Target == previousAddress) return false;
+            }
+            if (operations.Count != 1 || operations[0].Source != owner.Leaf || operations[0].Status != CheckStatus.Pass ||
+                operations[0].TargetLeafLookup != CheckStatus.Pass || operations[0].Target != previousAddress ||
+                operations[0].TargetContentLogicalPath != prior.Document.Document.LogicalPath ||
+                !Effective(address) || !Effective(previousAddress)) return false;
+            var now = Identifier(revision, true);
+            var before = Identifier(prior.Document, priorOperation == "append");
+            if (now is null || before is null || now.Value.StudyId != before.Value.StudyId || now.Value.Signature == before.Value.Signature ||
+                !before.Value.CategoryKeys.All(key => now.Value.CategoryKeys.Contains(key))) return false;
+            if (priorOperation == "append")
+            {
+                revision = prior.Document;
+                owner = prior.Owner;
+                continue;
+            }
+            var hasAssociation = false;
+            foreach (var reference in prior.Document.References)
+            {
+                tick();
+                if (reference.Status == StfReferenceStatus.Resolved && reference.Target is { } leaf && reference.Leaf?.Address == leaf && Effective(leaf))
+                    hasAssociation = true;
+            }
+            return hasAssociation;
         }
-        if (operations.Count != 1 || operations[0].Source != owner.Leaf || operations[0].Status != CheckStatus.Pass ||
-            operations[0].TargetLeafLookup != CheckStatus.Pass || operations[0].Target != previousAddress ||
-            operations[0].TargetContentLogicalPath != prior.Document.Document.LogicalPath ||
-            !Effective(address) || !Effective(previousAddress)) return false;
-        var hasAssociation = false;
-        foreach (var reference in prior.Document.References)
-        {
-            tick();
-            if (reference.Status == StfReferenceStatus.Resolved && reference.Target is { } leaf && reference.Leaf?.Address == leaf && Effective(leaf))
-                hasAssociation = true;
-        }
-        if (!hasAssociation) return false;
-        var now = Identifier(current, true);
-        var before = Identifier(prior.Document, false);
-        // Study-id changes and deletion of categories need their own policy; do not infer them from a changed title.
-        return now is not null && before is not null && now.Value.StudyId == before.Value.StudyId && now.Value.Signature != before.Value.Signature &&
-            before.Value.CategoryKeys.All(key => now.Value.CategoryKeys.Contains(key));
 
         bool Effective(LeafAddress leaf)
         {

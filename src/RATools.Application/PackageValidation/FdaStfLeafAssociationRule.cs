@@ -123,7 +123,7 @@ internal static class FdaStfLeafAssociationRule
         catch (LeafAssociationWorkLimitException) { incomplete = true; }
         cancellationToken.ThrowIfCancellationRequested();
         return new(RuleId, findings.Count > 0 ? CheckStatus.Fail : incomplete ? CheckStatus.NotEvaluated : applicable ? CheckStatus.Pass : CheckStatus.NotApplicable,
-            "Checked each selected STF for at least one actual leaf association. Qualified direct identifier-only appends may inherit a still-current predecessor association. Initial empty STFs can fail; other revision chains and unavailable context remain unevaluated. Local passes do not establish full FDA 1816 coverage.", findings);
+            "Checked each selected STF for at least one actual leaf association. Qualified linear identifier-only append chains may inherit a still-current initial association only after every revision, predecessor and lifecycle event is bound and checked. Initial empty STFs can fail; replacement, mixed-owner revisions and unavailable context remain unevaluated. Local passes do not establish full FDA 1816 coverage.", findings);
 
         void Tick() { cancellationToken.ThrowIfCancellationRequested(); if (work-- <= 0) throw new LeafAssociationWorkLimitException(); }
     }

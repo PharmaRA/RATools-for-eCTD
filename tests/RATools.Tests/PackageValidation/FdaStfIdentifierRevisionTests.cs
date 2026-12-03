@@ -30,7 +30,7 @@ public sealed class FdaStfIdentifierRevisionTests
     [Theory]
     [InlineData(2)]
     [InlineData(3)]
-    public async Task IdentifierChainStillRequiresItsOwnBusinessQualification(int revisions)
+    public async Task IdentifierChainQualifiesEveryRevisionBackToAssociatedInitialStudy(int revisions)
     {
         var f = await ChainFixture(revisions);
         var graph = PackageStfBindingReader.Read(f.Packages, f.Lifecycle, f.Context, default);
@@ -50,7 +50,107 @@ public sealed class FdaStfIdentifierRevisionTests
         Assert.Equal(PackageLeafEffectiveness.Current, Assert.Single(f.Lifecycle.States,
             state => state.Address.LeafId == "stf" && state.Address.SequenceNumber == f.Packages.Target.Manifest.SequenceNumber).Effectiveness);
         var result = FdaStfLeafAssociationRule.Inspect(f.Packages, f.Lifecycle, f.Context, 10, default)!;
-        Assert.Equal(CheckStatus.NotEvaluated, result.Status); Assert.Empty(result.Findings);
+        Assert.Equal(CheckStatus.Pass, result.Status); Assert.Empty(result.Findings);
+        Assert.Equal(ImplementationStatus.Partial, f.Context.Catalog.Rules["FDA47-1816"].ImplementationStatus);
+    }
+
+    [Theory]
+    [InlineData("chain-middle-unchanged")]
+    [InlineData("chain-middle-study-id")]
+    [InlineData("chain-middle-category-removed")]
+    [InlineData("chain-middle-content")]
+    [InlineData("previous-empty")]
+    [InlineData("previous-missing-leaf")]
+    [InlineData("chain-content-deleted")]
+    public async Task IdentifierChainCannotSkipAnUnqualifiedIntermediateRevision(string scenario)
+    {
+        var fixture = await ChainFixture(3, scenario);
+        var current = Assert.Single(fixture.Lifecycle.Events, item => item.Source.Id == "stf" &&
+            item.Source.Address!.SequenceNumber == "0003");
+        Assert.Equal(CheckStatus.Pass, current.Status);
+        var result = FdaStfLeafAssociationRule.Inspect(fixture.Packages, fixture.Lifecycle, fixture.Context, 10, default)!;
+        Assert.Equal(CheckStatus.NotEvaluated, result.Status);
+        Assert.Empty(result.Findings);
+    }
+
+    [Theory]
+    [InlineData("event-status")]
+    [InlineData("event-target")]
+    [InlineData("duplicate-event")]
+    [InlineData("middle-state")]
+    [InlineData("duplicate-state")]
+    [InlineData("missing-raw-modified")]
+    [InlineData("middle-hash")]
+    [InlineData("middle-rules")]
+    public async Task IdentifierChainBindsEveryIntermediateEventAndCapture(string scenario)
+    {
+        var fixture = await ChainFixture(3);
+        var events = fixture.Lifecycle.Events.ToList();
+        var middle = Assert.Single(events, item => item.Source.Id == "stf" && item.Source.Address!.SequenceNumber == "0001");
+        if (scenario == "event-status") events[events.IndexOf(middle)] = middle with { Status = CheckStatus.NotEvaluated };
+        if (scenario == "event-target") events[events.IndexOf(middle)] = middle with { TargetContentLogicalPath = "0000/m4/study/other.xml" };
+        if (scenario == "duplicate-event") events.Add(middle);
+        var states = fixture.Lifecycle.States.ToList();
+        var middleState = Assert.Single(states, item => item.Address == middle.Source.Address);
+        if (scenario == "middle-state") states[states.IndexOf(middleState)] = middleState with { Effectiveness = PackageLeafEffectiveness.Unknown };
+        if (scenario == "duplicate-state") states.Add(middleState);
+        var xmls = fixture.Lifecycle.XmlInspections.Select(xml =>
+        {
+            if (xml.InputDigest != fixture.Packages.Sequences["0001"].InputDigest) return xml;
+            var backbones = xml.Backbones.Select(backbone =>
+            {
+                if (scenario != "missing-raw-modified" || backbone.Kind != BackboneKind.Ich) return backbone;
+                var elements = backbone.Elements.Select(element => new ParsedXmlElement(element.NodePath, element.ParentPath,
+                    element.Name, element.LocalName, element.NamespaceUri,
+                    element.Attributes.Values.Select(attribute => element.NodePath == middle.Source.NodePath && attribute.LocalName == "modified-file"
+                        ? attribute with { ExplicitValue = null } : attribute), element.Children, element.Text, element.Location));
+                return new ParsedBackbone(backbone.LogicalPath, backbone.ProfileSnapshotId, backbone.Kind, backbone.ReadComplete,
+                    backbone.DtdStatus, backbone.DocumentTypeName, backbone.SystemIdentifier, backbone.PublicIdentifier,
+                    elements, backbone.Nodes, backbone.Leaves, backbone.IdIndex.Values.SelectMany(items => items), backbone.ResolvedAssets);
+            });
+            var stfs = scenario == "middle-hash" ? new PackageStfInspection(xml.StudyTaggingFiles.InventoryComplete,
+                xml.StudyTaggingFiles.Documents.Select(document => new ParsedStudyTaggingFile(document.LogicalPath, new string('f', 64),
+                    document.ReadComplete, document.DtdStatus, document.SystemIdentifier, document.Elements,
+                    document.ProcessingInstructions, document.ResolvedAssets))) : xml.StudyTaggingFiles;
+            return new PackageXmlInspection(xml.InputDigest, xml.ProfileSnapshotId, xml.AssetManifestDigest, xml.LimitsDigest,
+                backbones, xml.Checks, scenario == "middle-rules" ? "unbound" : xml.RulesDigest, stfs);
+        });
+        var lifecycle = new PackageLifecycleInspection(fixture.Packages, fixture.Lifecycle.ProfileSnapshotId, xmls, events, states,
+            fixture.Lifecycle.Checks, fixture.Lifecycle.RulesDigest, fixture.Lifecycle.AssetManifestDigest);
+        var result = FdaStfLeafAssociationRule.Inspect(fixture.Packages, lifecycle, fixture.Context, 10, default)!;
+        Assert.Equal(CheckStatus.NotEvaluated, result.Status);
+        Assert.Empty(result.Findings);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task IdentifierChainConsumesSharedWorkAndHonorsCancellation(int revisions)
+    {
+        var fixture = await ChainFixture(revisions);
+        var bindings = PackageStfBindingReader.Read(fixture.Packages, fixture.Lifecycle, fixture.Context, default);
+        var current = Assert.Single(bindings.Documents, document => document.IsTarget);
+        var work = 0;
+        Assert.True(FdaStfIdentifierRevision.Qualified(current, current.Owners, bindings, fixture.Packages, fixture.Lifecycle,
+            fixture.Context, () => work++));
+        Assert.True(work > 0);
+        var remaining = work - 1;
+        Assert.Throws<WorkLimitException>(() => FdaStfIdentifierRevision.Qualified(current, current.Owners, bindings,
+            fixture.Packages, fixture.Lifecycle, fixture.Context, Tick));
+        remaining = work;
+        Assert.True(FdaStfIdentifierRevision.Qualified(current, current.Owners, bindings, fixture.Packages, fixture.Lifecycle,
+            fixture.Context, Tick));
+        Assert.Equal(0, remaining);
+        Assert.Equal(CheckStatus.Pass, FdaStfLeafAssociationRule.Inspect(fixture.Packages, fixture.Lifecycle, fixture.Context, 0, default)!.Status);
+        using var cancellation = new CancellationTokenSource();
+        var calls = 0;
+        Assert.ThrowsAny<OperationCanceledException>(() => FdaStfIdentifierRevision.Qualified(current, current.Owners, bindings,
+            fixture.Packages, fixture.Lifecycle, fixture.Context, () =>
+            {
+                if (++calls == work / 2) cancellation.Cancel();
+                cancellation.Token.ThrowIfCancellationRequested();
+            }));
+        void Tick() { if (remaining-- <= 0) throw new WorkLimitException(); }
     }
 
     [Theory]
@@ -340,7 +440,7 @@ public sealed class FdaStfIdentifierRevisionTests
                 if (scenario == "competing-update") other.SetAttributeValue("modified-file", "../0000/index.xml#stf");
                 section.Add(other);
             }
-            if (current && scenario == "content-deleted") section.Add(new XElement("leaf", new XAttribute("ID", "deleted"),
+            if (current && scenario == "content-deleted" || chain && sequence == "0002" && scenario == "chain-content-deleted") section.Add(new XElement("leaf", new XAttribute("ID", "deleted"),
                 new XAttribute("operation", "delete"), new XAttribute("checksum", ""), new XAttribute("checksum-type", "md5"),
                 new XAttribute("modified-file", "../0000/index.xml#content"), new XElement("title", "deleted")));
             var index = new XDocument(new XDocumentType("ectd:ectd", null, "util/dtd/ich-ectd-3-2.dtd", null),
@@ -351,13 +451,15 @@ public sealed class FdaStfIdentifierRevisionTests
             _files[sequence + "/index.xml"] = Encoding.UTF8.GetBytes(index.ToString());
             var title = current && scenario is not ("unchanged" or "category" or "category-order") ? "Corrected title" : "Original title";
             if (chain && current) title += " " + sequence;
+            if (chain && sequence == "0001" && scenario == "chain-middle-unchanged") title = "Original title";
             var species = current && scenario == "category" ? "mouse" : "rat";
             var categories = "<category name='species' info-type='ich'>" + species + "</category><category name='route-of-admin' info-type='ich'>oral</category>";
-            if (current && scenario == "category-removed") categories = "";
+            if (current && scenario == "category-removed" || chain && sequence == "0001" && scenario == "chain-middle-category-removed") categories = "";
             if (current && scenario == "category-order") categories = "<category name='route-of-admin' info-type='ich'>oral</category><category name='species' info-type='ich'>rat</category>";
             var stf = "<!DOCTYPE ectd:study SYSTEM '../../util/dtd/ich-stf-v2-2.dtd'><ectd:study xmlns:ectd='http://www.ich.org/ectd' xmlns:xlink='http://www.w3.org/1999/xlink'>" +
-                "<study-identifier><title>" + title + "</title><study-id>" + (current && scenario == "study-id-change" ? "B" : "A") + "</study-id>" + categories + "</study-identifier>" +
-                "<study-document>" + (current ? scenario == "empty-block" ? "<content-block><block-title>Empty</block-title></content-block>" : "" :
+                "<study-identifier><title>" + title + "</title><study-id>" + (current && scenario == "study-id-change" || chain && sequence == "0001" && scenario == "chain-middle-study-id" ? "B" : "A") + "</study-id>" + categories + "</study-identifier>" +
+                "<study-document>" + (current ? scenario == "empty-block" ? "<content-block><block-title>Empty</block-title></content-block>" :
+                    chain && sequence == "0001" && scenario == "chain-middle-content" ? "<doc-content xlink:href='../../../0000/index.xml#content'/>" : "" :
                     scenario == "previous-empty" ? "" : "<doc-content xlink:href='../../index.xml#" + (scenario == "previous-missing-leaf" ? "absent" : "content") + "'/>") + "</study-document></ectd:study>";
             if (!current && scenario == "previous-tail") stf = stf[..^8];
             _files[sequence + "/m4/study/stf.xml"] = Encoding.UTF8.GetBytes(stf);
