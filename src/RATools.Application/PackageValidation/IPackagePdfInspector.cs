@@ -13,6 +13,7 @@ public sealed record PdfDestinationTarget(string? FileSpecification = null, int?
 
 public sealed record PdfNavigationLink(string ObjectPath, int? SourcePageNumber, PdfDestinationTarget Target);
 public sealed record PdfNamedDestination(string Name, int? PageNumber, bool Invalid = false);
+public sealed record PdfNamedDestinationKey(string Value, bool IsByteString = false);
 
 public sealed class PdfNamedDestinationIndex(bool namesComplete, IEnumerable<string> names,
     bool byteStringsComplete, IEnumerable<string> byteStrings)
@@ -35,7 +36,7 @@ public sealed record PdfOpeningViewFacts(string? PageMode, bool? HasBookmarks, b
 public sealed record PdfMarkupAnnotation(string ObjectPath, int PageNumber, string Subtype);
 public enum PdfImageOnlyStatus { Unknown, QualifiedImageOnly }
 public sealed record PdfBookmarkFileTarget(string ObjectPath, string FileSpecification, long? ZeroBasedPageIndex = null,
-    bool HasQualifiedNamedDestination = false);
+    bool HasQualifiedNamedDestination = false, PdfNamedDestinationKey? NamedDestinationKey = null);
 public sealed record PdfBookmarkActionCount(string ObjectPath, int Count);
 public enum PdfExternalBookmarkKind { Unknown, Web, Email }
 public sealed record PdfExternalBookmark(string ObjectPath, PdfExternalBookmarkKind Kind);

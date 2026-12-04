@@ -8,7 +8,8 @@ internal static class FdaPdfBookmarkPageRule
     internal const string RuleId = "FDA47-5102";
     internal sealed class Inspection
     {
-        private sealed record Bookmark(string Source, string ObjectPath, string Target, long Index, bool Named = false);
+        private sealed record Bookmark(string Source, string ObjectPath, string Target, long Index, bool Named = false,
+            PdfNamedDestinationKey? Key = null);
         private readonly PackageDeliveryInput _input;
         private readonly CancellationToken _token;
         private readonly Action<RuleCheckResult>? _progress;
@@ -17,6 +18,7 @@ internal static class FdaPdfBookmarkPageRule
         private readonly HashSet<string> _observed = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _pageCounts = new(StringComparer.Ordinal);
         private readonly HashSet<string> _noNamedDestinations = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, PdfNamedDestinationIndex> _namedIndexes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<Bookmark>> _pending = new(StringComparer.Ordinal);
         private readonly List<ValidationFinding> _findings = [];
         private readonly ValidationRuleDescriptor? _rule;
@@ -74,14 +76,16 @@ internal static class FdaPdfBookmarkPageRule
                         Publish(bookmark, count); remaining--;
                     }
             }
+            if (facts.NamedDestinationIndex is { } namedIndex) _namedIndexes.Add(document.LogicalPath, namedIndex);
             if (facts.HasNoNamedDestinations && facts.Destinations.Count == 0)
-            {
                 _noNamedDestinations.Add(document.LogicalPath);
+            if (_noNamedDestinations.Contains(document.LogicalPath) || _namedIndexes.ContainsKey(document.LogicalPath))
+            {
                 if (_pending.TryGetValue(document.LogicalPath, out var waiting))
                     foreach (var bookmark in waiting)
                     {
                         _token.ThrowIfCancellationRequested(); if (_work-- <= 0) return;
-                        if (!bookmark.Named) continue;
+                        if (!bookmark.Named || !MissingName(bookmark)) continue;
                         if (remaining <= 0) return;
                         PublishMissingName(bookmark); remaining--;
                     }
@@ -99,7 +103,7 @@ internal static class FdaPdfBookmarkPageRule
                 _token.ThrowIfCancellationRequested();
                 if (_work-- <= 0 || ++_links > _input.Packages.Target.Limits.MaxPdfLinks) return;
                 var named = bookmark.HasQualifiedNamedDestination;
-                if ((named ? bookmark.ZeroBasedPageIndex is not null : bookmark.ZeroBasedPageIndex is null or < 0) || string.IsNullOrWhiteSpace(bookmark.ObjectPath) ||
+                if ((named ? bookmark.ZeroBasedPageIndex is not null : bookmark.ZeroBasedPageIndex is null or < 0 || bookmark.NamedDestinationKey is not null) || string.IsNullOrWhiteSpace(bookmark.ObjectPath) ||
                     paths[bookmark.ObjectPath] != 1 || string.IsNullOrWhiteSpace(bookmark.FileSpecification)) continue;
                 var file = bookmark.FileSpecification;
                 if (file.Contains('\\') || file.StartsWith('/') || file.Contains(':')) continue;
@@ -112,8 +116,8 @@ internal static class FdaPdfBookmarkPageRule
                 catch (ArgumentException) { continue; }
                 if (target is null || !_expected.ContainsKey(target) || string.CompareOrdinal(target.Split('/')[0], _input.Packages.Target.Manifest.SequenceNumber) > 0) continue;
                 var index = bookmark.ZeroBasedPageIndex ?? 0;
-                var pending = new Bookmark(document.LogicalPath, bookmark.ObjectPath, target, index, named);
-                if (named && _noNamedDestinations.Contains(target))
+                var pending = new Bookmark(document.LogicalPath, bookmark.ObjectPath, target, index, named, bookmark.NamedDestinationKey);
+                if (named && MissingName(pending))
                 {
                     if (remaining <= 0) return;
                     PublishMissingName(pending); remaining--;
@@ -132,14 +136,27 @@ internal static class FdaPdfBookmarkPageRule
             }
         }
 
+        private bool MissingName(Bookmark bookmark)
+        {
+            if (_noNamedDestinations.Contains(bookmark.Target)) return true;
+            if (bookmark.Key is not { Value.Length: > 0 } key || !_namedIndexes.TryGetValue(bookmark.Target, out var index) ||
+                !(key.IsByteString ? index.ByteStringsComplete : index.NamesComplete)) return false;
+            foreach (var candidate in key.IsByteString ? index.ByteStrings : index.Names)
+            {
+                _token.ThrowIfCancellationRequested(); if (_work-- <= 0) return false;
+                if (string.Equals(candidate, key.Value, StringComparison.Ordinal)) return false;
+            }
+            return true;
+        }
+
         private void PublishMissingName(Bookmark bookmark)
         {
             var targetCapture = _input.Packages.Sequences[bookmark.Target.Split('/')[0]];
             _findings.Add(new(RuleId, CheckStatus.Fail, _rule!.Severity, RuleId,
-                "A qualified named remote bookmark targets a PDF whose original Catalog has neither Dests nor Names.",
+                "A qualified named remote bookmark has no matching key in its independently captured target's complete corresponding destination index, or the target has no named-destination containers.",
                 new(_input.Packages.Target.Manifest.SequenceNumber, bookmark.Source, FieldPath: bookmark.ObjectPath + "; named-destination",
                     Files: [new(_input.Packages.Target.SourceId, bookmark.Source), new(targetCapture.SourceId, bookmark.Target)]),
-                "A target named-destination container", bookmark.Target + "; no named-destination containers",
+                "A matching target named destination", bookmark.Target + "; named destination absent",
                 "Corrective action may be necessary and you will be contacted if it is necessary. Ensure that documents in future submissions do not have bookmarks linking to non-existent pages or named destinations."));
             _progress?.Invoke(new(RuleId, CheckStatus.Fail, "A missing named bookmark destination is established; other destinations may remain unknown.", _findings.ToArray()));
             _token.ThrowIfCancellationRequested();
@@ -164,7 +181,7 @@ internal static class FdaPdfBookmarkPageRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _current.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Qualified current GoToR page indexes are compared with complete independently capture-bound target page trees. An original-qualified named bookmark can fail when the independently captured target has an original-qualified Catalog with neither Dests nor Names. Existing name containers and their contents, other named representations, internal bookmarks, missing/unreadable targets, unselected history and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "Qualified current GoToR page indexes are compared with complete independently capture-bound target page trees. Original-qualified named bookmarks are checked against complete target name-object or byte-string indexes, or qualified absence of both containers. A matching key does not qualify its destination value or page. Incomplete indexes, unsupported key encodings, internal bookmarks, missing/unreadable targets, unselected history and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);

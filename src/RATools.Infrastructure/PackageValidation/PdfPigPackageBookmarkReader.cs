@@ -58,7 +58,7 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
                 for (var index = 0; index < _targets.Count; index++)
                 {
                     Tick();
-                    _targets[index] = _targets[index] with { HasQualifiedNamedDestination = false };
+                    _targets[index] = _targets[index] with { HasQualifiedNamedDestination = false, NamedDestinationKey = null };
                 }
             }
             return _complete ? _targets.ToArray() : [];
@@ -157,7 +157,8 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             }
             else return;
         }
-        else if (string.IsNullOrEmpty(Text(destination)) && destination is not NameToken { Data.Length: > 0 }) return;
+        else if (destination is not HexToken { Memory.Length: > 0 } &&
+            string.IsNullOrEmpty(Text(destination)) && destination is not NameToken { Data.Length: > 0 }) return;
         var file = Resolve(Get(action, "F"));
         string? value;
         if (file is DictionaryToken specification)
@@ -183,7 +184,8 @@ internal sealed class PdfPigPackageBookmarkReader(Func<IToken?, IToken?> resolve
             named = qualifyNamedDictionary(actionReference, action);
             token.ThrowIfCancellationRequested();
         }
-        _targets.Add(new($"outline[{number}]/A/F", value, pageIndex, named));
+        var key = named ? PdfPigNamedDestinationKeyReader.Read(Get(action, "D"), limits.MaxFileBytes, Tick) : null;
+        _targets.Add(new($"outline[{number}]/A/F", value, pageIndex, named, key));
     }
 
     private void ReadZoom(DictionaryToken item, int number)
