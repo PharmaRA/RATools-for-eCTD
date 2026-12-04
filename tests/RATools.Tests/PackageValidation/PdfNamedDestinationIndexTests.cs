@@ -1,0 +1,259 @@
+using RATools.Application.PackageValidation;
+using RATools.Infrastructure.PackageValidation;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Tokenization.Scanner;
+using UglyToad.PdfPig.Tokens;
+
+namespace RATools.Tests.PackageValidation;
+
+public sealed class PdfNamedDestinationIndexTests
+{
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("dictionary")]
+    [InlineData("single-node")]
+    [InlineData("multi-node")]
+    public void CompleteOriginalDestinationContainersProduceSeparateIndexes(string scenario)
+    {
+        var bytes = scenario switch
+        {
+            "dictionary" => Build("/Dests 7 0 R", "<< /Alpha [3 0 R /Fit] /Beta [3 0 R /Fit] >>"),
+            "single-node" => Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(Alpha) [3 0 R /Fit] (Beta) [3 0 R /Fit]] >>"),
+            "multi-node" => Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Kids [9 0 R 10 0 R] >>",
+                "<< /Limits [(Alpha) (Alpha)] /Names [(Alpha) [3 0 R /Fit]] >>",
+                "<< /Limits [(Beta) (Beta)] /Names [(Beta) [3 0 R /Fit]] >>"),
+            _ => Build("")
+        };
+        using var stream = new MemoryStream(bytes);
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(PdfContentProcessingStatus.Processed, facts.ContentProcessing);
+        var index = Assert.IsType<PdfNamedDestinationIndex>(facts.NamedDestinationIndex);
+        Assert.True(index.NamesComplete); Assert.True(index.ByteStringsComplete);
+        Assert.Equal(scenario == "dictionary" ? ["Alpha", "Beta"] : Array.Empty<string>(), index.Names);
+        Assert.Equal(scenario is "single-node" or "multi-node" ? ["416C706861", "42657461"] : Array.Empty<string>(), index.ByteStrings);
+    }
+
+    [Theory]
+    [InlineData("(Alpha)", "416C706861")]
+    [InlineData("(\\101lpha)", "416C706861")]
+    [InlineData("<416c706861>", "416C706861")]
+    [InlineData("<FEFF0041006C007000680061>", "FEFF0041006C007000680061")]
+    [InlineData("<80>", "80")]
+    [InlineData("<00>", "00")]
+    public void StringIndexRetainsQualifiedByteIdentity(string rawKey, string expected)
+    {
+        var index = Inspect(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [" + rawKey + " [3 0 R /Fit]] >>"));
+        Assert.True(index.ByteStringsComplete);
+        Assert.Equal(expected, Assert.Single(index.ByteStrings));
+    }
+
+    [Theory]
+    [InlineData("/Dests << /Alpha [3 0 R /Fit] >>", false, true)]
+    [InlineData("/Dests null", false, true)]
+    [InlineData("/Dests 99 0 R", false, true)]
+    [InlineData("/Names null", true, false)]
+    [InlineData("/Names << /Dests << /Names [] >> >>", true, false)]
+    [InlineData("/Names 99 0 R", true, false)]
+    [InlineData("/Pages 2 0 R", false, false)]
+    public void UnqualifiedContainersDoNotPublishCompleteEmptyIndexes(string catalog, bool names, bool strings)
+    {
+        var index = InspectOriginal(catalog);
+        Assert.Equal(names, index.NamesComplete);
+        Assert.Equal(strings, index.ByteStringsComplete);
+        Assert.Empty(index.Names); Assert.Empty(index.ByteStrings);
+    }
+
+    [Theory]
+    [InlineData("<< /Alpha [3 0 R /Fit] /Alpha [3 0 R /Fit] >>")]
+    [InlineData("<< /Alpha [3 0 R /Fit] /Al#70ha [3 0 R /Fit] >>")]
+    [InlineData("<< /Alpha false >>")]
+    [InlineData("<< /Al#80pha [3 0 R /Fit] >>")]
+    public void OriginalNameDictionaryMustBeUniqueAndKnown(string dictionary)
+    {
+        var index = InspectOriginal("/Dests 7 0 R", dictionary);
+        Assert.False(index.NamesComplete); Assert.Empty(index.Names);
+        Assert.True(index.ByteStringsComplete);
+    }
+
+    [Fact]
+    public void NameObjectNullIsOmittedAndOtherNamesRemainCaseSensitive()
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Alpha [3 0 R /Fit] /alpha [3 0 R /Fit] /Absent null >>"));
+        Assert.True(index.NamesComplete);
+        Assert.Collection(index.Names, name => Assert.Equal("Alpha", name), name => Assert.Equal("alpha", name));
+    }
+
+    [Theory]
+    [InlineData("<< /Names [] >>", true)]
+    [InlineData("<< /Names [(A) [3 0 R /Fit] (AB) [3 0 R /Fit]] >>", true)]
+    [InlineData("<< /Names [(B) [3 0 R /Fit] (A) [3 0 R /Fit]] >>", false)]
+    [InlineData("<< /Names [(A) [3 0 R /Fit] <41> [3 0 R /Fit]] >>", false)]
+    [InlineData("<< /Names [(A) [3 0 R /Fit] (B)] >>", false)]
+    [InlineData("<< /Names [/A [3 0 R /Fit]] >>", false)]
+    [InlineData("<< /Names [() [3 0 R /Fit]] >>", false)]
+    [InlineData("<< /Names [(\\200) [3 0 R /Fit]] >>", false)]
+    [InlineData("<< /Names [(A) null] >>", false)]
+    [InlineData("<< /Names [] /Names [] >>", false)]
+    [InlineData("<< /Names [] /Kids [] >>", false)]
+    [InlineData("<< /Names [] /Limits [(A) (A)] >>", false)]
+    [InlineData("<< /Kids [] >>", false)]
+    [InlineData("<< /Kids [8 0 R] >>", false)]
+    [InlineData("<< /Kids [99 0 R] >>", false)]
+    public void NameTreeRootRequiresCompleteSortedUniquePairs(string root, bool expected)
+    {
+        var index = InspectOriginal("/Names 7 0 R", "<< /Dests 8 0 R >>", root);
+        Assert.True(index.NamesComplete);
+        Assert.Equal(expected, index.ByteStringsComplete);
+        if (!expected) Assert.Empty(index.ByteStrings);
+    }
+
+    [Theory]
+    [InlineData("<< /Limits [(Beta) (Beta)] /Names [(Beta) [3 0 R /Fit]] >>", true)]
+    [InlineData("<< /Limits [(Beta) (Beta)] /Names [(Gamma) [3 0 R /Fit]] >>", false)]
+    [InlineData("<< /Limits [(Alpha) (Alpha)] /Names [(Alpha) [3 0 R /Fit]] >>", false)]
+    [InlineData("<< /Names [(Beta) [3 0 R /Fit]] >>", false)]
+    [InlineData("<< /Limits [(Beta) (Beta)] /Names [] >>", false)]
+    [InlineData("<< /Limits [(Beta) (Beta)] /Kids [8 0 R] >>", false)]
+    public void EveryChildMustMatchLimitsAndDisjointOrderedRanges(string second, bool expected)
+    {
+        var index = InspectOriginal("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Kids [9 0 R 10 0 R] >>",
+            "<< /Limits [(Alpha) (Alpha)] /Names [(Alpha) [3 0 R /Fit]] >>", second);
+        Assert.Equal(expected, index.ByteStringsComplete);
+        if (!expected) Assert.Empty(index.ByteStrings);
+    }
+
+    [Fact]
+    public void IntermediateLimitsCoverAllDescendants()
+    {
+        var index = Inspect(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Kids [9 0 R] >>",
+            "<< /Limits [(A) (B)] /Kids [10 0 R 11 0 R] >>",
+            "<< /Limits [(A) (A)] /Names [(A) [3 0 R /Fit]] >>",
+            "<< /Limits [(B) (B)] /Names [(B) [3 0 R /Fit]] >>"));
+        Assert.True(index.ByteStringsComplete);
+        Assert.Collection(index.ByteStrings, key => Assert.Equal("41", key), key => Assert.Equal("42", key));
+    }
+
+    [Fact]
+    public void IncompleteStringTreeDoesNotEraseCompleteNameObjectIndex()
+    {
+        var index = InspectOriginal("/Dests 7 0 R /Names 8 0 R", "<< /Alpha [3 0 R /Fit] >>",
+            "<< /Dests 9 0 R >>", "<< /Names [(B) [3 0 R /Fit] (A) [3 0 R /Fit]] >>");
+        Assert.True(index.NamesComplete); Assert.Equal("Alpha", Assert.Single(index.Names));
+        Assert.False(index.ByteStringsComplete); Assert.Empty(index.ByteStrings);
+    }
+
+    [Fact]
+    public void OriginalDictionaryOutsideBoundedWindowDoesNotAuthorizeCompleteIndex()
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /" + new string('a', 4096) + " [3 0 R /Fit] >>"));
+        Assert.False(index.NamesComplete); Assert.Empty(index.Names);
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("cancel-false")]
+    [InlineData("changed")]
+    [InlineData("io")]
+    [InlineData("limit")]
+    [InlineData("wrong-object")]
+    public void OriginalQualificationFailuresRemainUnknownOrPropagate(string scenario)
+    {
+        using var stream = new MemoryStream(Build(""));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigNamedDestinationIndexReader(reference => scenario == "wrong-object"
+            ? new ObjectToken(XrefLocation.File(0), new(99, 0), document.Structure.Catalog.CatalogDictionary)
+            : document.Structure.GetObject(reference), (_, _) =>
+            {
+                if (scenario == "cancel-false") cancellation.Cancel();
+                if (scenario == "changed") throw new PackageInputChangedException("named-index-fixture");
+                if (scenario == "io") throw new IOException("Original index unavailable.");
+                if (scenario == "limit") throw new PdfInspectionLimitException("Original index budget.");
+                return false;
+            }, new(), cancellation.Token);
+        if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else if (scenario == "cancel-false") Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else
+        {
+            var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+            Assert.False(index.NamesComplete); Assert.False(index.ByteStringsComplete);
+        }
+    }
+
+    [Theory]
+    [InlineData(3, true, false)]
+    [InlineData(4, true, true)]
+    public void AbsentContainersHaveExactSharedWorkBoundary(int work, bool names, bool strings)
+    {
+        using var stream = new MemoryStream(Build(""));
+        using var document = PdfDocument.Open(stream);
+        var reader = new PdfPigNamedDestinationIndexReader(reference => document.Structure.GetObject(reference), (_, _) => true,
+            new() { MaxPdfObjects = work }, CancellationToken.None);
+        var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        Assert.Equal(names, index.NamesComplete); Assert.Equal(strings, index.ByteStringsComplete);
+    }
+
+    [Theory]
+    [InlineData(1, 64, 1024, false)]
+    [InlineData(2, 64, 1024, true)]
+    [InlineData(2, 0, 1024, false)]
+    [InlineData(2, 64, 1, false)]
+    public void KeysDepthAndBytesAreBoundedBeforePublishing(int keys, int depth, int bytes, bool expected)
+    {
+        using var stream = new MemoryStream(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Kids [9 0 R] >>",
+            "<< /Limits [(A) (B)] /Names [(A) [3 0 R /Fit] (B) [3 0 R /Fit]] >>"));
+        using var document = PdfDocument.Open(stream);
+        var reader = new PdfPigNamedDestinationIndexReader(reference => document.Structure.GetObject(reference), (_, _) => true,
+            new() { MaxPdfLinks = keys, MaxPdfDepth = depth, MaxFileBytes = bytes }, CancellationToken.None);
+        var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        Assert.Equal(expected, index.ByteStringsComplete);
+        if (!expected) Assert.Empty(index.ByteStrings);
+    }
+
+    [Fact]
+    public void IndexCollectionsAreDefensivelyCopied()
+    {
+        var names = new[] { "Alpha" }; var strings = new[] { "41" };
+        var index = new PdfNamedDestinationIndex(true, names, true, strings);
+        names[0] = "Changed"; strings[0] = "42";
+        Assert.Equal("Alpha", Assert.Single(index.Names)); Assert.Equal("41", Assert.Single(index.ByteStrings));
+        Assert.Throws<NotSupportedException>(() => ((IList<string>)index.Names)[0] = "Changed");
+    }
+
+    private static PdfNamedDestinationIndex Inspect(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        return Assert.IsType<PdfNamedDestinationIndex>(new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None).NamedDestinationIndex);
+    }
+
+    private static PdfNamedDestinationIndex InspectOriginal(string catalog, params string[] dictionaries)
+    {
+        var source = System.Text.Encoding.ASCII.GetString(Build(catalog, dictionaries));
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(source));
+        var objects = new Dictionary<IndirectReference, ObjectToken>();
+        Add(1, "<< /Type /Catalog /Pages 2 0 R " + catalog + " >>");
+        for (var index = 0; index < dictionaries.Length; index++) Add(index + 7, dictionaries[index]);
+        var original = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        var reader = new PdfPigNamedDestinationIndexReader(reference => objects.GetValueOrDefault(reference),
+            (reference, expected) => original.CheckDictionary(reference, objects.GetValueOrDefault(reference), expected),
+            new(), CancellationToken.None);
+        return reader.Read(new(1, 0), Assert.IsType<DictionaryToken>(objects[new(1, 0)].Data));
+
+        void Add(int number, string raw)
+        {
+            var scanner = new CoreTokenScanner(new MemoryInputBytes(System.Text.Encoding.ASCII.GetBytes(raw)), true,
+                new StackDepthGuard(64), useLenientParsing: false);
+            Assert.True(scanner.MoveNext());
+            var dictionary = Assert.IsType<DictionaryToken>(scanner.CurrentToken);
+            var offset = source.IndexOf(number.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 0 obj\n", StringComparison.Ordinal);
+            Assert.True(offset >= 0);
+            var reference = new IndirectReference(number, 0);
+            objects.Add(reference, new(XrefLocation.File(offset), reference, dictionary));
+        }
+    }
+
+    internal static byte[] Build(string catalog, params string[] objects) =>
+        PdfPigPackageInspectorTests.Build("/Dest [3 0 R /XYZ null null null]", catalog, objects);
+}

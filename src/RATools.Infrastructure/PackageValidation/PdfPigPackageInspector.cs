@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v98";
+    public string EngineVersion => "pdfpig-0.1.15/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v99";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -38,7 +38,7 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 navigation.ReadFonts(), ReadVersionDeclaration(guarded, document, navigation, cancellationToken),
                 PdfPigPackageLinearizationReader.Read(guarded, limits, cancellationToken), navigation.ReadOpeningView(), navigation.MarkupAnnotations,
                 navigation.ReadImageOnly(guarded), navigation.ReadBookmarkFiles(guarded), navigation.ReadQualifiedPageCount(), navigation.MultipleBookmarkActions, navigation.ExternalBookmarks, navigation.InactiveBookmarks, navigation.NonInheritingBookmarkZooms, navigation.ReadHyperlinkFiles(guarded), navigation.MultipleHyperlinkActions, navigation.ExternalHyperlinks, navigation.InactiveHyperlinks, navigation.NonInheritingHyperlinkZooms,
-                hasNoNamedDestinations: navigation.ReadNoNamedDestinations(guarded));
+                hasNoNamedDestinations: navigation.ReadNoNamedDestinations(guarded), namedDestinationIndex: navigation.ReadNamedDestinationIndex(guarded));
             guarded.ThrowIfInputChanged();
             return facts;
         }
@@ -175,6 +175,23 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 cancellationToken.ThrowIfCancellationRequested();
                 return false;
             }
+        }
+        public PdfNamedDestinationIndex ReadNamedDestinationIndex(Stream stream)
+        {
+            var original = new PdfPigNullActivationReader(stream, limits, () => Count(0), cancellationToken);
+            return new PdfPigNamedDestinationIndexReader(reference =>
+            {
+                Count(0);
+                var source = document.Structure.GetObject(reference);
+                cancellationToken.ThrowIfCancellationRequested();
+                return source;
+            }, (reference, expected) =>
+            {
+                Count(0);
+                var source = document.Structure.GetObject(reference);
+                cancellationToken.ThrowIfCancellationRequested();
+                return original.CheckDictionary(reference, source, expected);
+            }, limits, cancellationToken).Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
         }
         public IReadOnlyList<PdfBookmarkFileTarget> ReadBookmarkFiles(Stream stream)
         {

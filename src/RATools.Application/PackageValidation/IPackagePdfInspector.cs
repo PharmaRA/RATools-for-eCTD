@@ -14,6 +14,15 @@ public sealed record PdfDestinationTarget(string? FileSpecification = null, int?
 public sealed record PdfNavigationLink(string ObjectPath, int? SourcePageNumber, PdfDestinationTarget Target);
 public sealed record PdfNamedDestination(string Name, int? PageNumber, bool Invalid = false);
 
+public sealed class PdfNamedDestinationIndex(bool namesComplete, IEnumerable<string> names,
+    bool byteStringsComplete, IEnumerable<string> byteStrings)
+{
+    public bool NamesComplete { get; } = namesComplete;
+    public IReadOnlyList<string> Names { get; } = Array.AsReadOnly(names.ToArray());
+    public bool ByteStringsComplete { get; } = byteStringsComplete;
+    public IReadOnlyList<string> ByteStrings { get; } = Array.AsReadOnly(byteStrings.ToArray());
+}
+
 public enum PdfContentProcessingStatus { Unknown, Processed, InvalidContent, Encrypted, ResourceLimited, InputUnavailable }
 public enum PdfFontEmbeddingStatus { Unknown, Missing }
 public sealed record PdfFontObservation(string ObjectPath, string? BaseFont, string? Subtype, PdfFontEmbeddingStatus Embedding);
@@ -60,7 +69,8 @@ public sealed class PackagePdfFacts
         IEnumerable<PdfHyperlinkActionCount>? multipleHyperlinkActions = null,
         IEnumerable<PdfExternalHyperlink>? externalHyperlinks = null,
         IEnumerable<PdfInactiveHyperlink>? inactiveHyperlinks = null,
-        IEnumerable<PdfHyperlinkZoom>? nonInheritingHyperlinkZooms = null, bool hasNoNamedDestinations = false)
+        IEnumerable<PdfHyperlinkZoom>? nonInheritingHyperlinkZooms = null, bool hasNoNamedDestinations = false,
+        PdfNamedDestinationIndex? namedDestinationIndex = null)
     {
         Basics = basics with
         {
@@ -92,6 +102,7 @@ public sealed class PackagePdfFacts
         InactiveHyperlinks = Array.AsReadOnly((inactiveHyperlinks ?? []).ToArray());
         NonInheritingHyperlinkZooms = Array.AsReadOnly((nonInheritingHyperlinkZooms ?? []).ToArray());
         HasNoNamedDestinations = hasNoNamedDestinations;
+        NamedDestinationIndex = namedDestinationIndex;
     }
     public PdfInspectionResult Basics { get; }
     public IReadOnlyList<PdfNavigationLink> Links { get; }
@@ -119,6 +130,7 @@ public sealed class PackagePdfFacts
     public IReadOnlyList<PdfInactiveHyperlink> InactiveHyperlinks { get; }
     public IReadOnlyList<PdfHyperlinkZoom> NonInheritingHyperlinkZooms { get; }
     public bool HasNoNamedDestinations { get; }
+    public PdfNamedDestinationIndex? NamedDestinationIndex { get; }
 }
 
 public sealed class PdfInspectionLimitException(string message) : Exception(message);
