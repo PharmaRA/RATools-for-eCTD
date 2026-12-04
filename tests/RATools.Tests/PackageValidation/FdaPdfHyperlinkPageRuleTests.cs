@@ -14,6 +14,89 @@ public sealed class FdaPdfHyperlinkPageRuleTests
     private const string RuleId = "FDA47-5202";
 
     [Theory]
+    [InlineData("/Missing", false, false, false)]
+    [InlineData("/Missing", true, false, false)]
+    [InlineData("/Missing", false, true, false)]
+    [InlineData("/Missing", true, true, false)]
+    [InlineData("(Missing)", false, false, true)]
+    [InlineData("(Missing)", true, false, true)]
+    [InlineData("<4d697373696e67>", false, true, true)]
+    [InlineData("<4d697373696e67>", true, true, true)]
+    public async Task CompleteNamedIndexEstablishesMissingHyperlink(string destination, bool targetFirst, bool history, bool byteString)
+    {
+        var fixture = await Fixture(destination, "valid", targetFirst, history, separateAction: true,
+            targetCatalog: byteString ? "/Names 7 0 R" : "/Dests 7 0 R",
+            targetObjects: byteString ? ["<< /Dests 8 0 R >>", "<< /Names [(Present) [3 0 R /Fit]] >>"] : ["<< /Present [3 0 R /Fit] >>"]);
+        var result = await Run(fixture);
+        var target = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Target).Facts!;
+        Assert.Null(target.Basics.ParseError);
+        Assert.False(target.HasNoNamedDestinations);
+        var index = Assert.IsType<PdfNamedDestinationIndex>(target.NamedDestinationIndex);
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Contains("named-destination", Assert.Single(check.Findings).Location!.FieldPath, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/Present", false, CheckStatus.NotEvaluated)]
+    [InlineData("/Pre#73ent", false, CheckStatus.NotEvaluated)]
+    [InlineData("/present", false, CheckStatus.Fail)]
+    [InlineData("(Present)", true, CheckStatus.NotEvaluated)]
+    [InlineData("(Pre\\163ent)", true, CheckStatus.NotEvaluated)]
+    [InlineData("<50726573656E74>", true, CheckStatus.NotEvaluated)]
+    [InlineData("(present)", true, CheckStatus.Fail)]
+    [InlineData("/Present", true, CheckStatus.Fail)]
+    [InlineData("(Present)", false, CheckStatus.Fail)]
+    [InlineData("<00>", true, CheckStatus.Fail)]
+    [InlineData("<ff>", true, CheckStatus.Fail)]
+    [InlineData("(\\200)", true, CheckStatus.NotEvaluated)]
+    [InlineData("/Pre#80sent", false, CheckStatus.NotEvaluated)]
+    public async Task NamedIndexUsesExactTypedKeysWithoutQualifyingPresentValues(string destination, bool byteString, CheckStatus expected)
+    {
+        var fixture = await Fixture(destination, "valid", separateAction: true,
+            targetCatalog: byteString ? "/Names 7 0 R" : "/Dests 7 0 R",
+            targetObjects: byteString ? ["<< /Dests 8 0 R >>", "<< /Names [(Present) [3 0 R /Fit]] >>"] : ["<< /Present [3 0 R /Fit] >>"]);
+        var result = await Run(fixture);
+        Assert.All(result.Documents, item => Assert.Null(item.Facts!.Basics.ParseError));
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("/Missing", "<< >>", CheckStatus.Fail)]
+    [InlineData("/Missing", "<< /Missing null >>", CheckStatus.Fail)]
+    [InlineData("/Missing", "<< /Missing [99 0 R /Fit] >>", CheckStatus.NotEvaluated)]
+    [InlineData("/Missing", "<< /Present [3 0 R /Fit] /Present [3 0 R /Fit] >>", CheckStatus.NotEvaluated)]
+    public async Task NamedDictionaryAbsenceRequiresCompleteOriginalKeys(string destination, string dictionary, CheckStatus expected)
+    {
+        var fixture = await Fixture(destination, "valid", separateAction: true,
+            targetCatalog: "/Dests 7 0 R", targetObjects: [dictionary]);
+        var result = await Run(fixture);
+        Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task IncompleteNamedIndexCannotProveAbsence(bool byteString, bool targetFirst)
+    {
+        var fixture = await Fixture(byteString ? "(Missing)" : "/Missing", "valid", targetFirst, separateAction: true);
+        var result = await Run(fixture);
+        var source = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Source);
+        var target = Assert.Single(result.Documents, item => item.LogicalPath == fixture.Target);
+        // Only the other namespace is complete; this destination must stay unknown.
+        target = target with { Facts = new PackagePdfFacts(target.Facts!.Basics, [], [], true, true,
+            contentProcessing: PdfContentProcessingStatus.Processed,
+            namedDestinationIndex: new(byteString, [], !byteString, [])) };
+        var inspection = new FdaPdfHyperlinkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+        inspection.Observe(targetFirst ? target : source, 10);
+        inspection.Observe(targetFirst ? source : target, 10);
+        Assert.Equal(CheckStatus.NotEvaluated, inspection.Finish(false)!.Status);
+    }
+
+    [Theory]
     [InlineData("/Missing", false, false)]
     [InlineData("(Missing)", true, false)]
     [InlineData("<4d697373696e67>", false, true)]
@@ -41,7 +124,8 @@ public sealed class FdaPdfHyperlinkPageRuleTests
     [InlineData("/Pages 2 0 R")]
     public async Task NamedLinkDoesNotGuessExistingOrAmbiguousContainers(string targetCatalog)
     {
-        var fixture = await Fixture("(Missing)", "valid", separateAction: true, targetCatalog: targetCatalog);
+        var fixture = await Fixture(targetCatalog.StartsWith("/Dests", StringComparison.Ordinal) ? "/Missing" : "(Missing)", "valid",
+            separateAction: true, targetCatalog: targetCatalog);
         var result = await Run(fixture);
         Assert.False(Assert.Single(result.Documents, item => item.LogicalPath == fixture.Target).Facts!.HasNoNamedDestinations);
         Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
@@ -92,11 +176,15 @@ public sealed class FdaPdfHyperlinkPageRuleTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task NamedLinkRetainsAllowanceCancellationAndReport(bool targetFirst)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task NamedLinkRetainsAllowanceCancellationAndReport(bool targetFirst, bool indexed)
     {
-        var fixture = await Fixture("(Missing)", "valid", targetFirst, separateAction: true);
+        var fixture = await Fixture("(Missing)", "valid", targetFirst, separateAction: true,
+            targetCatalog: indexed ? "/Names 7 0 R" : "",
+            targetObjects: indexed ? ["<< /Dests 8 0 R >>", "<< /Names [(Present) [3 0 R /Fit]] >>"] : null);
         var documents = (await Run(fixture)).Documents.OrderBy(item => item.LogicalPath, StringComparer.Ordinal).ToArray();
         foreach (var allowance in new[] { 0, 1 })
         {
@@ -578,7 +666,7 @@ public sealed class FdaPdfHyperlinkPageRuleTests
     }
     private sealed record FixtureData(PackageDeliveryInput Input, PackageFileInspection Files, PackageStandardsContext Context, string Source, string Target);
     private static async Task<FixtureData> Fixture(string destination, string scenario, bool targetFirst = false, bool history = false, string? date = "2026-11-26", PackageReadLimits? limits = null, bool missingSource = false, bool nonvolatile = false, bool separateAction = false,
-        string targetCatalog = "", string sourceCatalog = "", string rootExtra = "", string pageExtra = "", string annotationExtra = "", string actionExtra = "")
+        string targetCatalog = "", string sourceCatalog = "", string rootExtra = "", string pageExtra = "", string annotationExtra = "", string actionExtra = "", string[]? targetObjects = null)
     {
         var snapshot = await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(), new FdaEctd322StandardsProfileProvider()).CaptureAsync("us-fda-ectd-3.2.2");
         if (missingSource)
@@ -598,7 +686,7 @@ public sealed class FdaPdfHyperlinkPageRuleTests
             scenario == "bookmark" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/Outlines 7 0 R", "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>", "<< /Title (target) /Parent 7 0 R /A " + action + " >>") :
             scenario == "open-action" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/OpenAction " + action) : PdfPigPackageInspectorTests.Build("/A " + action);
         var targetBytes = scenario == "broken" ? "not a PDF"u8.ToArray() : targetCatalog.Length > 0 ?
-            PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", targetCatalog) : Target(scenario);
+            PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", targetCatalog, targetObjects ?? []) : Target(scenario);
         var additions = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         if (scenario != "no-pdf") additions[source] = sourceBytes;
         if (!history && scenario is not ("missing" or "unselected-history" or "no-pdf")) additions[target] = targetBytes;

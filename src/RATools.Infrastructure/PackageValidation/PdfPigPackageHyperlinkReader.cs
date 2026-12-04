@@ -131,7 +131,8 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                                 (Resolve(array.Data[4]) is not NumericToken factor || !double.IsFinite(factor.Double) || factor.Double < 0)) continue;
                             pageTarget = targetPage.Long;
                         }
-                        else if (string.IsNullOrEmpty(Text(destination)) && destination is not NameToken { Data.Length: > 0 }) continue;
+                        else if (destination is not HexToken { Memory.Length: > 0 } &&
+                            string.IsNullOrEmpty(Text(destination)) && destination is not NameToken { Data.Length: > 0 }) continue;
                         var file = Resolve(Get(action, "F")); string? specification;
                         if (file is DictionaryToken dictionary)
                         {
@@ -164,7 +165,8 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                                 token.ThrowIfCancellationRequested();
                             }
                         }
-                        candidates.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A/F", pageIndex + 1, specification, pageTarget, named)));
+                        var key = named ? PdfPigNamedDestinationKeyReader.Read(Get(action, "D"), limits.MaxFileBytes, Tick) : null;
+                        candidates.Add((reference.Data, new($"page[{pageIndex + 1}]/annotation[{index + 1}]/A/F", pageIndex + 1, specification, pageTarget, named, key)));
                     }
                     catch (Exception exception) when (exception is not (OperationCanceledException or PdfInspectionLimitException or PackageInputChangedException))
                     {
@@ -188,7 +190,7 @@ internal sealed class PdfPigPackageHyperlinkReader(Func<IToken?, IToken?> resolv
                     for (var index = 0; index < candidates.Count; index++)
                     {
                         Tick();
-                        candidates[index] = (candidates[index].Reference, candidates[index].Target with { HasQualifiedNamedDestination = false });
+                        candidates[index] = (candidates[index].Reference, candidates[index].Target with { HasQualifiedNamedDestination = false, NamedDestinationKey = null });
                     }
             }
             var files = candidates.Where(candidate => references[candidate.Reference] == 1).Select(candidate => candidate.Target).ToArray();
