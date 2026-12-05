@@ -25,8 +25,12 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
     internal bool CheckArray(IndirectReference reference, ObjectToken? source, ArrayToken expected)
         => source?.Data is ArrayToken array && array.Equals(expected) && Check(reference, source, false, expectedArray: expected);
 
+    internal bool CheckInlineDictionary(IndirectReference reference, ObjectToken? source, string entryKey,
+        int? arrayIndex, DictionaryToken expected)
+        => Check(reference, source, false, inline: (entryKey, arrayIndex, expected));
+
     private bool Check(IndirectReference reference, ObjectToken? source, bool requireNullActivation, bool streamObject = false,
-        ArrayToken? expectedArray = null)
+        ArrayToken? expectedArray = null, (string Key, int? Index, DictionaryToken Expected)? inline = null)
     {
         var dictionary = streamObject ? (source?.Data as StreamToken)?.StreamDictionary : source?.Data as DictionaryToken;
         if (source is null || source.Number != reference || dictionary is null && expectedArray is null ||
@@ -44,8 +48,9 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
             var bytes = new byte[size];
             if (stream.ReadAtLeast(bytes, size, throwOnEndOfStream: false) != size) return false;
             token.ThrowIfCancellationRequested();
-            return expectedArray is not null ? InspectArray(bytes, reference, expectedArray) :
-                Inspect(bytes, reference, dictionary!, requireNullActivation, streamObject);
+            if (expectedArray is not null) return InspectArray(bytes, reference, expectedArray);
+            if (!Inspect(bytes, reference, dictionary!, requireNullActivation, streamObject)) return false;
+            return inline is null || InspectInlineDictionary(bytes, dictionary!, inline.Value.Key, inline.Value.Index, inline.Value.Expected);
         }
         catch (Exception ex) when (ex is OperationCanceledException or PackageInputChangedException)
         {
@@ -72,6 +77,59 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
         var delimiter = scanner.CurrentTokenStart + 6;
         return delimiter < bytes.Length && bytes.AsSpan((int)scanner.CurrentTokenStart, 6).SequenceEqual("endobj"u8) &&
             bytes[(int)delimiter] is 0 or 9 or 10 or 12 or 13 or 32 or (byte)'%';
+    }
+
+    private bool InspectInlineDictionary(byte[] bytes, DictionaryToken owner, string entryKey, int? arrayIndex, DictionaryToken expected)
+    {
+        var scanner = Scanner(bytes);
+        // The complete enclosing object was already qualified above.
+        Next(scanner); Next(scanner); Next(scanner);
+        if (Next(scanner) is not DictionaryToken) return false;
+        var ownerStart = (int)scanner.CurrentTokenStart;
+        var ownerEnd = (int)scanner.CurrentPosition;
+        var entriesBytes = bytes.AsMemory(ownerStart + 2, ownerEnd - ownerStart - 4);
+        var entries = Scanner(entriesBytes);
+        while (Next(entries) is { } keyToken)
+        {
+            if (keyToken is not NameToken key || !owner.TryGet(key, out var parsed) ||
+                !ReadOriginalValue(entries, parsed, out var start, out var end)) return false;
+            if (key.Data != entryKey) continue;
+            var selected = entriesBytes.Slice(start, end - start);
+            if (arrayIndex is { } index)
+            {
+                if (index < 0 || parsed is not ArrayToken array || index >= array.Length ||
+                    selected.Length < 2 || selected.Span[0] != '[' || selected.Span[^1] != ']') return false;
+                var contents = selected.Slice(1, selected.Length - 2);
+                var items = Scanner(contents);
+                for (var position = 0; position <= index; position++)
+                {
+                    if (!ReadOriginalValue(items, array.Data[position], out start, out end)) return false;
+                }
+                parsed = array.Data[index];
+                selected = contents.Slice(start, end - start);
+            }
+            if (parsed is not DictionaryToken dictionary || !dictionary.Equals(expected) || expected.Data.Count != 1 ||
+                !expected.TryGet(NameToken.Create("D"), out var destination) || destination is not ArrayToken ||
+                selected.Length < 4 || !selected.Span[..2].SequenceEqual("<<"u8) || !selected.Span[^2..].SequenceEqual(">>"u8)) return false;
+            var fields = Scanner(selected.Slice(2, selected.Length - 4));
+            // Re-read the nested dictionary's original entries: parsed DictionaryToken
+            // equality alone cannot distinguish repeated or escaped duplicate D keys.
+            return Next(fields) is NameToken { Data: "D" } &&
+                ReadOriginalValue(fields, destination, out _, out _) && Next(fields) is null;
+        }
+        return false;
+    }
+
+    private bool ReadOriginalValue(CoreTokenScanner scanner, IToken expected, out int start, out int end)
+    {
+        var value = Next(scanner);
+        start = (int)scanner.CurrentTokenStart;
+        var matches = expected is IndirectReferenceToken reference
+            ? Integer(value, reference.Data.ObjectNumber) && Integer(Next(scanner), reference.Data.Generation) &&
+                Next(scanner) is OperatorToken { Data: "R" }
+            : value is not null && value.Equals(expected);
+        end = (int)scanner.CurrentPosition;
+        return matches && start >= 0 && end > start;
     }
 
     private bool Inspect(byte[] bytes, IndirectReference reference, DictionaryToken dictionary, bool requireNullActivation, bool streamObject)

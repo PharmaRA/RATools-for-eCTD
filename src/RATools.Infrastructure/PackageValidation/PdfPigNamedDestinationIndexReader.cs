@@ -8,14 +8,16 @@ namespace RATools.Infrastructure.PackageValidation;
 internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, ObjectToken?> readObject,
     Func<IndirectReference, DictionaryToken, bool> qualifyDictionary, PackageReadLimits limits, CancellationToken token,
     Func<IndirectReference, bool?>? containsQualifiedPage = null,
-    Func<IndirectReference, ArrayToken, bool>? qualifyArray = null)
+    Func<IndirectReference, ArrayToken, bool>? qualifyArray = null,
+    Func<IndirectReference, string, int?, DictionaryToken, bool>? qualifyInlineDictionary = null)
 {
+    private sealed record PageCandidate(string Key, IToken Value, IndirectReference Owner, string EntryKey, int? ArrayIndex);
     private int _work = limits.MaxPdfObjects;
     private int _keys;
     private long _bytes = Math.Min(limits.MaxFileBytes, 1024 * 1024);
     private readonly HashSet<IndirectReference> _seen = [];
-    private readonly List<(string Key, IToken Value)> _namePages = [];
-    private readonly List<(string Key, IToken Value)> _stringPages = [];
+    private readonly List<PageCandidate> _namePages = [];
+    private readonly List<PageCandidate> _stringPages = [];
 
     internal PdfNamedDestinationIndex Read(IndirectReference root, DictionaryToken catalog)
     {
@@ -67,7 +69,7 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
             if (entry.Value is NullToken) continue;
             if (entry.Value is not (ArrayToken or DictionaryToken or IndirectReferenceToken)) return false;
             names.Add(entry.Key);
-            RetainPage(entry.Key, entry.Value, _namePages);
+            RetainPage(entry.Key, entry.Value, _namePages, reference.Data, entry.Key, null);
         }
         names.Sort(StringComparer.Ordinal);
         return true;
@@ -110,7 +112,7 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
                     pairs.Data[index + 1] is not (ArrayToken or DictionaryToken or IndirectReferenceToken)) return false;
                 first ??= key; last = key;
                 strings.Add(key);
-                RetainPage(key, pairs.Data[index + 1], _stringPages);
+                RetainPage(key, pairs.Data[index + 1], _stringPages, reference, "Names", index + 1);
             }
         }
         else
@@ -151,17 +153,19 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         return Convert.ToHexString(bytes.Span);
     }
 
-    private void RetainPage(string key, IToken value, List<(string Key, IToken Value)> pages)
+    private void RetainPage(string key, IToken value, List<PageCandidate> pages,
+        IndirectReference owner, string entryKey, int? arrayIndex)
     {
         // PDF Reference 1.7 pp. 582/584: a named explicit destination uses a
         // page-object reference within the document that owns the name index.
         if (containsQualifiedPage is not null && (value is IndirectReferenceToken ||
+            value is DictionaryToken && qualifyInlineDictionary is not null ||
             value is ArrayToken { Length: 2 } array && array.Data[0] is IndirectReferenceToken &&
             array.Data[1] is NameToken { Data: "Fit" }))
-            pages.Add((key, value));
+            pages.Add(new(key, value, owner, entryKey, arrayIndex));
     }
 
-    private List<string> MissingPages(List<(string Key, IToken Value)> pages)
+    private List<string> MissingPages(List<PageCandidate> pages)
     {
         var missing = new List<string>();
         if (containsQualifiedPage is null) return missing;
@@ -177,6 +181,13 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
                 if (value is IndirectReferenceToken reference)
                 {
                     value = Destination(reference.Data);
+                }
+                else if (value is DictionaryToken { Data.Count: 1 } inline && qualifyInlineDictionary is not null)
+                {
+                    Tick();
+                    var qualified = qualifyInlineDictionary(page.Owner, page.EntryKey, page.ArrayIndex, inline);
+                    token.ThrowIfCancellationRequested();
+                    if (!qualified || !inline.TryGet(NameToken.Create("D"), out value)) continue;
                 }
                 if (value is not ArrayToken { Length: 2 } array ||
                     array.Data[0] is not IndirectReferenceToken target || array.Data[1] is not NameToken { Data: "Fit" }) continue;
