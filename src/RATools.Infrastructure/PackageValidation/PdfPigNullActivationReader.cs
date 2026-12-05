@@ -109,7 +109,7 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
                 selected = contents.Slice(start, end - start);
             }
             if (parsed is not DictionaryToken dictionary || !dictionary.Equals(expected) || expected.Data.Count != 1 ||
-                !expected.TryGet(NameToken.Create("D"), out var destination) || destination is not ArrayToken ||
+                !expected.TryGet(NameToken.Create("D"), out var destination) || destination is not (ArrayToken or IndirectReferenceToken) ||
                 selected.Length < 4 || !selected.Span[..2].SequenceEqual("<<"u8) || !selected.Span[^2..].SequenceEqual(">>"u8)) return false;
             var fields = Scanner(selected.Slice(2, selected.Length - 4));
             // Re-read the nested dictionary's original entries: parsed DictionaryToken

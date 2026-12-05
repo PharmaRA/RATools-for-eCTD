@@ -188,6 +188,19 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
                     var qualified = qualifyInlineDictionary(page.Owner, page.EntryKey, page.ArrayIndex, inline);
                     token.ThrowIfCancellationRequested();
                     if (!qualified || !inline.TryGet(NameToken.Create("D"), out value)) continue;
+                    if (value is IndirectReferenceToken arrayReference)
+                    {
+                        if (arrayReference.Data == page.Owner || qualifyArray is null) continue;
+                        Tick();
+                        var arraySource = readObject(arrayReference.Data);
+                        token.ThrowIfCancellationRequested();
+                        if (arraySource?.Number != arrayReference.Data || arraySource.Data is not ArrayToken indirectArray) continue;
+                        Tick();
+                        var arrayQualified = qualifyArray(arrayReference.Data, indirectArray);
+                        token.ThrowIfCancellationRequested();
+                        if (!arrayQualified) continue;
+                        value = indirectArray;
+                    }
                 }
                 if (value is not ArrayToken { Length: 2 } array ||
                     array.Data[0] is not IndirectReferenceToken target || array.Data[1] is not NameToken { Data: "Fit" }) continue;

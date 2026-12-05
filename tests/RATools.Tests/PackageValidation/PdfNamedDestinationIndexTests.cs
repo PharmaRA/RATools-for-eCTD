@@ -10,6 +10,127 @@ namespace RATools.Tests.PackageValidation;
 public sealed class PdfNamedDestinationIndexTests
 {
     [Theory]
+    [InlineData("[3 0 R /Fit]")]
+    [InlineData("[99 0 R /Fit null]")]
+    [InlineData("[99 0 R /XYZ null null null]")]
+    [InlineData("[0 /Fit]")]
+    [InlineData("10 0 R")]
+    [InlineData("9 0 R")]
+    [InlineData("<< /D 10 0 R >>")]
+    public void InlineIndirectDUnsupportedArrayRemainsUnknown(string value)
+    {
+        var index = Inspect(Build("/Names 7 0 R", "<< /Dests 8 0 R >>",
+            "<< /Names [(Missing) << /D 9 0 R >>] >>", value, "[99 0 R /Fit]"));
+        Assert.True(index.ByteStringsComplete);
+        Assert.Equal("4D697373696E67", Assert.Single(index.ByteStrings));
+        Assert.Empty(index.MissingPageByteStrings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InlineIndirectDOriginalLocationRejectsEqualDuplicateKeys(bool duplicateFirst)
+    {
+        const string valid = "<< /#44 9 0 R >>";
+        const string duplicate = "<< /D 9 0 R /#44 9 0 R >>";
+        var first = duplicateFirst ? duplicate : valid;
+        var second = duplicateFirst ? valid : duplicate;
+        var index = Inspect(Build("/Names 7 0 R", "<< /Dests 8 0 R >>",
+            "<< /Names [(A) " + first + " (B) " + second + "] >>", "[99 0 R /Fit]"));
+        Assert.True(index.ByteStringsComplete);
+        Assert.Equal(duplicateFirst ? "42" : "41", Assert.Single(index.MissingPageByteStrings));
+    }
+
+    [Theory]
+    [InlineData("9 0 R", true)]
+    [InlineData("9 1 R", false)]
+    [InlineData("10 0 R", false)]
+    public void InlineOriginalDReferenceMustMatchExpectedBytes(string reference, bool expected)
+    {
+        var raw = "7 0 obj\n<< /Target << /D " + reference + " >> >>\nendobj\n";
+        var expectedRaw = "<< /Target << /D 9 0 R >> >>";
+        var scanner = new CoreTokenScanner(new MemoryInputBytes(System.Text.Encoding.ASCII.GetBytes(expectedRaw)), new StackDepthGuard(64), useLenientParsing: false);
+        Assert.True(scanner.MoveNext());
+        var owner = Assert.IsType<DictionaryToken>(scanner.CurrentToken);
+        var inline = Assert.IsType<DictionaryToken>(owner.Data["Target"]);
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(raw));
+        stream.Position = 2;
+        var original = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.Equal(expected, original.CheckInlineDictionary(new(7, 0), new(XrefLocation.File(0), new(7, 0), owner), "Target", null, inline));
+        Assert.Equal(2, stream.Position);
+    }
+
+    [Theory]
+    [InlineData("inline-false")]
+    [InlineData("missing-array-qualifier")]
+    [InlineData("array-false")]
+    [InlineData("wrong-generation")]
+    [InlineData("read-null")]
+    [InlineData("read-cancel")]
+    [InlineData("qualification-cancel")]
+    [InlineData("read-changed")]
+    [InlineData("qualification-io")]
+    [InlineData("qualification-limit")]
+    public void InlineIndirectDArrayCallbacksKeepInventoryAndTerminalFailures(string scenario)
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /A [98 0 R /Fit] /B << /D 8 0 R >> >>", "[99 0 R /Fit]"));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var arrayReads = 0; var arrayQualifications = 0;
+        var reader = new PdfPigNamedDestinationIndexReader(reference =>
+        {
+            var source = document.Structure.GetObject(reference);
+            if (reference.ObjectNumber != 8) return source;
+            arrayReads++;
+            if (scenario == "read-cancel") cancellation.Cancel();
+            if (scenario == "read-changed") throw new PackageInputChangedException("inline-D-read");
+            if (scenario == "read-null") return null;
+            return scenario == "wrong-generation" ? new ObjectToken(source.Position, new(8, 1), source.Data) : source;
+        }, (_, _) => true, new(), cancellation.Token, _ => false,
+            scenario == "missing-array-qualifier" ? null : (_, _) =>
+            {
+                arrayQualifications++;
+                if (scenario == "qualification-cancel") cancellation.Cancel();
+                if (scenario == "qualification-io") throw new IOException("inline-D-array");
+                if (scenario == "qualification-limit") throw new PdfInspectionLimitException("inline-D-array-budget");
+                return scenario != "array-false";
+            }, (_, _, _, _) => scenario != "inline-false");
+        if (scenario.EndsWith("cancel", StringComparison.Ordinal)) Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else if (scenario == "read-changed") Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else
+        {
+            var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+            Assert.True(index.NamesComplete); Assert.Equal(2, index.Names.Count);
+            if (scenario is "qualification-io" or "qualification-limit") Assert.Empty(index.MissingPageNames);
+            else Assert.Equal("A", Assert.Single(index.MissingPageNames));
+        }
+        Assert.Equal(scenario is "inline-false" or "missing-array-qualifier" ? 0 : 1, arrayReads);
+        Assert.Equal(scenario.StartsWith("qualification-", StringComparison.Ordinal) || scenario == "array-false" ? 1 : 0, arrayQualifications);
+    }
+
+    [Fact]
+    public void InlineIndirectDArrayMustFitItsOwnOriginalWindow()
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Missing << /D 8 0 R >> >>", new string(' ', 4096) + "[99 0 R /Fit]"));
+        Assert.True(index.NamesComplete);
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Fact]
+    public void InlineIndirectDWorkBudgetCoversBothQualificationSteps()
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /Missing << /D 8 0 R >> >>", "[99 0 R /Fit]"));
+        using var document = PdfDocument.Open(stream);
+        PdfNamedDestinationIndex Read(int work) => new PdfPigNamedDestinationIndexReader(document.Structure.GetObject,
+            (_, _) => true, new() { MaxPdfObjects = work }, CancellationToken.None, _ => false,
+            (_, _) => true, (_, _, _, _) => true).Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        var sufficient = Enumerable.Range(1, 128).First(work => Read(work).MissingPageNames.Count == 1);
+        var limited = Read(sufficient - 1);
+        Assert.True(limited.NamesComplete);
+        Assert.Empty(limited.MissingPageNames);
+    }
+
+    [Theory]
     [InlineData("<< /D [3 0 R /Fit] >>")]
     [InlineData("<< /D [99 0 R /Fit] /D [3 0 R /Fit] >>")]
     [InlineData("<< /D [3 0 R /Fit] /D [99 0 R /Fit] >>")]
@@ -17,7 +138,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("<< /D [99 0 R /Fit] /S /GoTo >>")]
     [InlineData("<< /D [99 0 R /XYZ null null null] >>")]
     [InlineData("<< /D [99 0 R /Fit null] >>")]
-    [InlineData("<< /D 9 0 R >>")]
+    [InlineData("<< /D 9 0 R /D null >>")]
     [InlineData("<< /D << /D [99 0 R /Fit] >> >>")]
     [InlineData("<< /D null >>")]
     public void InlineDestinationUnqualifiedShapesPreserveKeys(string value)
@@ -377,6 +498,22 @@ public sealed class PdfNamedDestinationIndexTests
         var bytes = byteString
             ? Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(Missing) 9 0 R] >>", "<< /D 10 0 R >>", "[" + page + " /Fit]")
             : Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", "<< /D 9 0 R >>", "[" + page + " /Fit]");
+        var index = Inspect(bytes);
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing",
+            Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
+    [Theory]
+    [InlineData(false, "99 0 R")]
+    [InlineData(true, "99 0 R")]
+    [InlineData(false, "3 1 R")]
+    [InlineData(true, "3 1 R")]
+    public void NamedInlineIndirectDFitRetainsMissingPage(bool byteString, string page)
+    {
+        var bytes = byteString
+            ? Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(Missing) << /D 9 0 R >>] >>", "[" + page + " /Fit]")
+            : Build("/Dests 7 0 R", "<< /Missing << /D 8 0 R >> >>", "[" + page + " /Fit]");
         var index = Inspect(bytes);
         Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
         Assert.Equal(byteString ? "4D697373696E67" : "Missing",
