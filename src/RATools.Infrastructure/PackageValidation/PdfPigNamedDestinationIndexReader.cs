@@ -172,8 +172,8 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
                 Tick();
                 IToken? value = page.Value;
                 // PDF Reference p. 584 also permits a destination dictionary.
-                // Resolve exactly one original-qualified dictionary or array;
-                // dictionary D remains direct, and reference chains stay unknown.
+                // Resolve one original-qualified dictionary or array. A dictionary
+                // may reference one separately qualified D array, never another chain.
                 if (value is IndirectReferenceToken reference)
                 {
                     value = Destination(reference.Data);
@@ -201,7 +201,17 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
             Tick();
             var qualified = qualifyDictionary(reference, dictionary);
             token.ThrowIfCancellationRequested();
-            return qualified && dictionary.TryGet(NameToken.Create("D"), out var value) ? value : null;
+            if (!qualified || !dictionary.TryGet(NameToken.Create("D"), out var value)) return null;
+            if (value is not IndirectReferenceToken arrayReference) return value;
+            if (arrayReference.Data == reference || qualifyArray is null) return null;
+            Tick();
+            var arraySource = readObject(arrayReference.Data);
+            token.ThrowIfCancellationRequested();
+            if (arraySource?.Number != arrayReference.Data || arraySource.Data is not ArrayToken indirectArray) return null;
+            Tick();
+            var arrayQualified = qualifyArray(arrayReference.Data, indirectArray);
+            token.ThrowIfCancellationRequested();
+            return arrayQualified ? indirectArray : null;
         }
         if (source.Data is ArrayToken array && qualifyArray is not null)
         {

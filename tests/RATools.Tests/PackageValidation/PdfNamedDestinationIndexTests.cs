@@ -10,6 +10,118 @@ namespace RATools.Tests.PackageValidation;
 public sealed class PdfNamedDestinationIndexTests
 {
     [Theory]
+    [InlineData("[3 0 R /Fit]")]
+    [InlineData("[99 0 R /Fit null]")]
+    [InlineData("[99 0 R /XYZ null null null]")]
+    [InlineData("[0 /Fit]")]
+    [InlineData("10 0 R")]
+    [InlineData("9 0 R")]
+    [InlineData("8 0 R")]
+    [InlineData("<< /D 10 0 R >>")]
+    [InlineData("null")]
+    public void DictionaryIndirectDUnsupportedValuesRemainUnknown(string arrayValue)
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", "<< /D 9 0 R >>", arrayValue, "[99 0 R /Fit]"));
+        Assert.True(index.NamesComplete);
+        Assert.Equal("Missing", Assert.Single(index.Names));
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData("<< /D 9 0 R /D [3 0 R /Fit] >>")]
+    [InlineData("<< /D [3 0 R /Fit] /#44 9 0 R >>")]
+    [InlineData("<< /D 9 0 R /D 9 0 R >>")]
+    [InlineData("<< /D 9 0 R /S /GoTo >>")]
+    [InlineData("<< /D 8 0 R >>")]
+    public void DictionaryIndirectDRequiresUniqueOriginalDictionary(string dictionary)
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", dictionary, "[99 0 R /Fit]"));
+        Assert.True(index.NamesComplete);
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Fact]
+    public void DictionaryIndirectDRequiresOriginalArrayWindow()
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", "<< /D 9 0 R >>",
+            new string(' ', 4096) + "[99 0 R /Fit]"));
+        Assert.True(index.NamesComplete);
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData("dictionary-false")]
+    [InlineData("array-false")]
+    [InlineData("no-array-qualifier")]
+    [InlineData("wrong-number")]
+    [InlineData("wrong-generation")]
+    [InlineData("read-null")]
+    [InlineData("read-cancel")]
+    [InlineData("qualification-cancel")]
+    [InlineData("read-changed")]
+    [InlineData("qualification-changed")]
+    [InlineData("read-io")]
+    [InlineData("qualification-limit")]
+    public void DictionaryIndirectDCallbacksKeepInventoryAndTerminalFailures(string scenario)
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /A [98 0 R /Fit] /B 8 0 R >>", "<< /D 9 0 R >>", "[99 0 R /Fit]"));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var arrayReads = 0;
+        var arrayQualifications = 0;
+        var reader = new PdfPigNamedDestinationIndexReader(reference =>
+        {
+            var source = document.Structure.GetObject(reference);
+            if (reference.ObjectNumber != 9) return source;
+            arrayReads++;
+            if (scenario == "read-cancel") cancellation.Cancel();
+            if (scenario == "read-changed") throw new PackageInputChangedException("D-array-read");
+            if (scenario == "read-io") throw new IOException("D-array-unavailable");
+            if (scenario == "read-null") return null;
+            if (scenario is "wrong-number" or "wrong-generation")
+                return new ObjectToken(source.Position, new(scenario == "wrong-number" ? 99 : 9, scenario == "wrong-generation" ? 1 : 0), source.Data);
+            return source;
+        }, (reference, _) => reference.ObjectNumber != 8 || scenario != "dictionary-false",
+            new(), cancellation.Token, _ => false, scenario == "no-array-qualifier" ? null : (_, _) =>
+            {
+                arrayQualifications++;
+                if (scenario == "qualification-cancel") cancellation.Cancel();
+                if (scenario == "qualification-changed") throw new PackageInputChangedException("D-array-qualification");
+                if (scenario == "qualification-limit") throw new PdfInspectionLimitException("D-array-budget");
+                return scenario != "array-false";
+            });
+        if (scenario.EndsWith("cancel", StringComparison.Ordinal))
+            Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else if (scenario.EndsWith("changed", StringComparison.Ordinal))
+            Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else
+        {
+            var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+            Assert.True(index.NamesComplete);
+            Assert.Equal(2, index.Names.Count);
+            if (scenario is "read-io" or "qualification-limit") Assert.Empty(index.MissingPageNames);
+            else Assert.Equal("A", Assert.Single(index.MissingPageNames));
+        }
+        Assert.Equal(scenario is "dictionary-false" or "no-array-qualifier" ? 0 : 1, arrayReads);
+        Assert.Equal(scenario.StartsWith("qualification-", StringComparison.Ordinal) || scenario == "array-false" ? 1 : 0, arrayQualifications);
+    }
+
+    [Fact]
+    public void DictionaryIndirectDWorkBudgetCoversBothQualificationSteps()
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", "<< /D 9 0 R >>", "[99 0 R /Fit]"));
+        using var document = PdfDocument.Open(stream);
+        PdfNamedDestinationIndex Read(int work) => new PdfPigNamedDestinationIndexReader(document.Structure.GetObject,
+            (_, _) => true, new() { MaxPdfObjects = work }, CancellationToken.None, _ => false, (_, _) => true)
+            .Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        var sufficient = Enumerable.Range(1, 128).First(work => Read(work).MissingPageNames.Count == 1);
+        var limited = Read(sufficient - 1);
+        Assert.True(limited.NamesComplete);
+        Assert.Equal("Missing", Assert.Single(limited.Names));
+        Assert.Empty(limited.MissingPageNames);
+    }
+
+    [Theory]
     [InlineData("8 0 obj\n[99 0 R /Fit]\nendobj\n", true)]
     [InlineData("8 0 obj\n[99 0 R /Fit]\nendobj%comment", true)]
     [InlineData("8 0 obj\n[99 0 R /Fit]\nendobj", false)]
@@ -69,7 +181,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("[0 /Fit]")]
     [InlineData("9 0 R")]
     [InlineData("8 0 R")]
-    [InlineData("<< /D 9 0 R >>")]
+    [InlineData("<< /D 9 0 R /S /GoTo >>")]
     public void NamedArrayUnsupportedShapesRemainUnknown(string value)
     {
         var index = Inspect(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", value, "[99 0 R /Fit]"));
@@ -132,6 +244,22 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData(true, "99 0 R")]
     [InlineData(false, "3 1 R")]
     [InlineData(true, "3 1 R")]
+    public void NamedDictionaryIndirectArrayFitRetainsMissingPage(bool byteString, string page)
+    {
+        var bytes = byteString
+            ? Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(Missing) 9 0 R] >>", "<< /D 10 0 R >>", "[" + page + " /Fit]")
+            : Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", "<< /D 9 0 R >>", "[" + page + " /Fit]");
+        var index = Inspect(bytes);
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing",
+            Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
+    [Theory]
+    [InlineData(false, "99 0 R")]
+    [InlineData(true, "99 0 R")]
+    [InlineData(false, "3 1 R")]
+    [InlineData(true, "3 1 R")]
     public void NamedDictionaryFitRetainsMissingPage(bool byteString, string page)
     {
         var bytes = byteString
@@ -154,7 +282,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("<< /D [0 /Fit] >>")]
     [InlineData("<< /D [99 0 R /Fit null] >>")]
     [InlineData("<< /D [99 0 R /XYZ null null null] >>")]
-    [InlineData("<< /D 9 0 R >>")]
+    [InlineData("<< /D 9 0 R /D null >>")]
     [InlineData("<< /D << /D [99 0 R /Fit] >> >>")]
     [InlineData("<< >>")]
     [InlineData("9 0 R")]
