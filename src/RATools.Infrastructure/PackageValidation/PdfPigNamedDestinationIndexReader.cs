@@ -13,8 +13,8 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
     private int _keys;
     private long _bytes = Math.Min(limits.MaxFileBytes, 1024 * 1024);
     private readonly HashSet<IndirectReference> _seen = [];
-    private readonly List<(string Key, IndirectReference Page)> _namePages = [];
-    private readonly List<(string Key, IndirectReference Page)> _stringPages = [];
+    private readonly List<(string Key, IToken Value)> _namePages = [];
+    private readonly List<(string Key, IToken Value)> _stringPages = [];
 
     internal PdfNamedDestinationIndex Read(IndirectReference root, DictionaryToken catalog)
     {
@@ -150,16 +150,17 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         return Convert.ToHexString(bytes.Span);
     }
 
-    private void RetainPage(string key, IToken value, List<(string Key, IndirectReference Page)> pages)
+    private void RetainPage(string key, IToken value, List<(string Key, IToken Value)> pages)
     {
         // PDF Reference 1.7 pp. 582/584: a named explicit destination uses a
         // page-object reference within the document that owns the name index.
-        if (containsQualifiedPage is not null && value is ArrayToken { Length: 2 } array &&
-            array.Data[0] is IndirectReferenceToken page && array.Data[1] is NameToken { Data: "Fit" })
-            pages.Add((key, page.Data));
+        if (containsQualifiedPage is not null && (value is IndirectReferenceToken ||
+            value is ArrayToken { Length: 2 } array && array.Data[0] is IndirectReferenceToken &&
+            array.Data[1] is NameToken { Data: "Fit" }))
+            pages.Add((key, value));
     }
 
-    private List<string> MissingPages(List<(string Key, IndirectReference Page)> pages)
+    private List<string> MissingPages(List<(string Key, IToken Value)> pages)
     {
         var missing = new List<string>();
         if (containsQualifiedPage is null) return missing;
@@ -168,7 +169,18 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
             foreach (var page in pages)
             {
                 Tick();
-                var present = containsQualifiedPage(page.Page);
+                var value = page.Value;
+                // PDF Reference p. 584 also permits a destination dictionary.
+                // Only one original-qualified indirect dictionary with a single
+                // direct D array is supported here; no chains or nested values.
+                if (value is IndirectReferenceToken reference)
+                {
+                    if (Dictionary(reference.Data) is not { Data.Count: 1 } dictionary ||
+                        !dictionary.TryGet(NameToken.Create("D"), out value)) continue;
+                }
+                if (value is not ArrayToken { Length: 2 } array ||
+                    array.Data[0] is not IndirectReferenceToken target || array.Data[1] is not NameToken { Data: "Fit" }) continue;
+                var present = containsQualifiedPage(target.Data);
                 token.ThrowIfCancellationRequested();
                 if (present == false) missing.Add(page.Key);
             }

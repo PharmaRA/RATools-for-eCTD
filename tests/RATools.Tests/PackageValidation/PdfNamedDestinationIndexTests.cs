@@ -14,6 +14,142 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData(true, "99 0 R")]
     [InlineData(false, "3 1 R")]
     [InlineData(true, "3 1 R")]
+    public void NamedDictionaryFitRetainsMissingPage(bool byteString, string page)
+    {
+        var bytes = byteString
+            ? Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(Missing) 9 0 R] >>", "<< /D [" + page + " /Fit] >>")
+            : Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", "<< /D [" + page + " /Fit] >>");
+        var index = Inspect(bytes);
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing",
+            Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
+    [Theory]
+    [InlineData("<< /D [3 0 R /Fit] >>")]
+    [InlineData("<< /D [99 0 R /Fit] /D [3 0 R /Fit] >>")]
+    [InlineData("<< /D [3 0 R /Fit] /D [99 0 R /Fit] >>")]
+    [InlineData("<< /D [99 0 R /Fit] /#44 [99 0 R /Fit] >>")]
+    [InlineData("<< /D [99 0 R /Fit] /S /GoTo >>")]
+    [InlineData("<< /D null >>")]
+    [InlineData("<< /D (Missing) >>")]
+    [InlineData("<< /D [0 /Fit] >>")]
+    [InlineData("<< /D [99 0 R /Fit null] >>")]
+    [InlineData("<< /D [99 0 R /XYZ null null null] >>")]
+    [InlineData("<< /D 9 0 R >>")]
+    [InlineData("<< /D << /D [99 0 R /Fit] >> >>")]
+    [InlineData("<< >>")]
+    [InlineData("9 0 R")]
+    [InlineData("8 0 R")]
+    [InlineData("[99 0 R /Fit]")]
+    public void NamedDictionaryUnqualifiedValuesPreserveKeysWithoutMissingPages(string destination)
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", destination, "[99 0 R /Fit]"));
+        Assert.True(index.NamesComplete);
+        Assert.Equal("Missing", Assert.Single(index.Names));
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData("9 1 R")]
+    [InlineData("99 0 R")]
+    public void NamedDictionaryReferenceIdentityMustMatch(string reference)
+    {
+        var tree = "<< /Names [(Missing) " + reference + "] >>";
+        using var stream = new MemoryStream(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", tree, "<< /D [99 0 R /Fit] >>"));
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.NotNull(facts.Basics.ParseError);
+        Assert.Null(facts.NamedDestinationIndex);
+        var index = InspectOriginalWithPages(_ => false, "/Names 7 0 R", "<< /Dests 8 0 R >>", tree, "<< /D [99 0 R /Fit] >>");
+        Assert.True(index.ByteStringsComplete);
+        Assert.Equal("4D697373696E67", Assert.Single(index.ByteStrings));
+        Assert.Empty(index.MissingPageByteStrings);
+    }
+
+    [Fact]
+    public void NamedDictionaryMustFitOriginalQualificationWindow()
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>",
+            "<< " + new string(' ', 4096) + "/D [99 0 R /Fit] >>"));
+        Assert.True(index.NamesComplete);
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NamedDictionaryLateIndexConflictDoesNotPublishMissingPages(bool byteString)
+    {
+        var bytes = byteString
+            ? Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(B) 9 0 R (A) 9 0 R] >>", "<< /D [99 0 R /Fit] >>")
+            : Build("/Dests 7 0 R", "<< /Missing 8 0 R /Missing 8 0 R >>", "<< /D [99 0 R /Fit] >>");
+        var index = Inspect(bytes);
+        Assert.False(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Empty(byteString ? index.MissingPageByteStrings : index.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData("qualification-false")]
+    [InlineData("wrong-object")]
+    [InlineData("io")]
+    [InlineData("limit")]
+    [InlineData("cancel-read")]
+    [InlineData("cancel-qualification")]
+    [InlineData("changed")]
+    public void NamedDictionaryCallbacksPreserveKeysAndTerminalFailures(string scenario)
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /A [98 0 R /Fit] /B 8 0 R >>", "<< /D [99 0 R /Fit] >>"));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigNamedDestinationIndexReader(reference =>
+        {
+            var source = document.Structure.GetObject(reference);
+            if (reference.ObjectNumber != 8) return source;
+            if (scenario == "io") throw new IOException("Dictionary unavailable.");
+            if (scenario == "limit") throw new PdfInspectionLimitException("Dictionary budget.");
+            if (scenario == "changed") throw new PackageInputChangedException("dictionary-fixture");
+            if (scenario == "cancel-read") cancellation.Cancel();
+            return scenario == "wrong-object" ? new ObjectToken(source.Position, new(88, 0), source.Data) : source;
+        }, (reference, _) =>
+        {
+            if (reference.ObjectNumber != 8) return true;
+            if (scenario == "cancel-qualification") cancellation.Cancel();
+            return scenario != "qualification-false";
+        }, new(), cancellation.Token, _ => false);
+        if (scenario.StartsWith("cancel", StringComparison.Ordinal))
+            Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else if (scenario == "changed")
+            Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else
+        {
+            var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+            Assert.True(index.NamesComplete);
+            Assert.Equal(2, index.Names.Count);
+            if (scenario is "io" or "limit") Assert.Empty(index.MissingPageNames);
+            else Assert.Equal("A", Assert.Single(index.MissingPageNames));
+        }
+    }
+
+    [Fact]
+    public void NamedDictionarySupplementaryWorkIsBoundedAfterKeyInventory()
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /A 8 0 R >>", "<< /D [99 0 R /Fit] >>"));
+        using var document = PdfDocument.Open(stream);
+        PdfNamedDestinationIndex Read(int work) => new PdfPigNamedDestinationIndexReader(document.Structure.GetObject,
+            (_, _) => true, new() { MaxPdfObjects = work }, CancellationToken.None, _ => false)
+            .Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        var sufficient = Enumerable.Range(1, 64).First(work => Read(work).MissingPageNames.Count == 1);
+        var limited = Read(sufficient - 1);
+        Assert.True(limited.NamesComplete);
+        Assert.Equal("A", Assert.Single(limited.Names));
+        Assert.Empty(limited.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData(false, "99 0 R")]
+    [InlineData(true, "99 0 R")]
+    [InlineData(false, "3 1 R")]
+    [InlineData(true, "3 1 R")]
     public void CompleteNamedFitDestinationRetainsMissingPage(bool byteString, string page)
     {
         var bytes = byteString
@@ -401,6 +537,10 @@ public sealed class PdfNamedDestinationIndexTests
     }
 
     private static PdfNamedDestinationIndex InspectOriginal(string catalog, params string[] dictionaries)
+        => InspectOriginalWithPages(null, catalog, dictionaries);
+
+    private static PdfNamedDestinationIndex InspectOriginalWithPages(Func<IndirectReference, bool?>? containsPage,
+        string catalog, params string[] dictionaries)
     {
         var source = System.Text.Encoding.ASCII.GetString(Build(catalog, dictionaries));
         using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(source));
@@ -410,7 +550,7 @@ public sealed class PdfNamedDestinationIndexTests
         var original = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
         var reader = new PdfPigNamedDestinationIndexReader(reference => objects.GetValueOrDefault(reference),
             (reference, expected) => original.CheckDictionary(reference, objects.GetValueOrDefault(reference), expected),
-            new(), CancellationToken.None);
+            new(), CancellationToken.None, containsPage);
         return reader.Read(new(1, 0), Assert.IsType<DictionaryToken>(objects[new(1, 0)].Data));
 
         void Add(int number, string raw)
