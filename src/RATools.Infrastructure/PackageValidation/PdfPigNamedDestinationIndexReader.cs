@@ -181,7 +181,7 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
                 {
                     value = Destination(reference.Data);
                 }
-                else if (value is DictionaryToken { Data.Count: 1 } inline && qualifyInlineDictionary is not null)
+                else if (value is DictionaryToken inline && SupportedDestinationDictionary(inline) && qualifyInlineDictionary is not null)
                 {
                     Tick();
                     var qualified = qualifyInlineDictionary(page.Owner, page.EntryKey, page.ArrayIndex, inline);
@@ -237,13 +237,26 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
 
     private static bool Coordinate(IToken value) => value is NullToken || value is NumericToken number && double.IsFinite(number.Double);
 
+    internal static bool SupportedDestinationDictionary(DictionaryToken dictionary)
+    {
+        if (!dictionary.TryGet(NameToken.Create("D"), out var destination) ||
+            destination is not (ArrayToken or IndirectReferenceToken)) return false;
+        if (dictionary.Data.Count == 1) return true;
+        // PDF Reference pp. 584, 648 and 654: a GoTo action may serve as a
+        // named destination. No Next, remote file, or unknown attributes qualify.
+        if (!dictionary.TryGet(NameToken.Create("S"), out var action) || action is not NameToken { Data: "GoTo" }) return false;
+        if (dictionary.Data.Count == 2) return true;
+        return dictionary.Data.Count == 3 && dictionary.TryGet(NameToken.Create("Type"), out var type) &&
+            type is NameToken { Data: "Action" };
+    }
+
     private IToken? Destination(IndirectReference reference)
     {
         Tick();
         var source = readObject(reference);
         token.ThrowIfCancellationRequested();
         if (source?.Number != reference) return null;
-        if (source.Data is DictionaryToken { Data.Count: 1 } dictionary)
+        if (source.Data is DictionaryToken dictionary && SupportedDestinationDictionary(dictionary))
         {
             Tick();
             var qualified = qualifyDictionary(reference, dictionary);

@@ -108,14 +108,20 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
                 parsed = array.Data[index];
                 selected = contents.Slice(start, end - start);
             }
-            if (parsed is not DictionaryToken dictionary || !dictionary.Equals(expected) || expected.Data.Count != 1 ||
+            if (parsed is not DictionaryToken dictionary || !dictionary.Equals(expected) ||
+                !PdfPigNamedDestinationIndexReader.SupportedDestinationDictionary(expected) ||
                 !expected.TryGet(NameToken.Create("D"), out var destination) || destination is not (ArrayToken or IndirectReferenceToken) ||
                 selected.Length < 4 || !selected.Span[..2].SequenceEqual("<<"u8) || !selected.Span[^2..].SequenceEqual(">>"u8)) return false;
             var fields = Scanner(selected.Slice(2, selected.Length - 4));
-            // Re-read the nested dictionary's original entries: parsed DictionaryToken
-            // equality alone cannot distinguish repeated or escaped duplicate D keys.
-            return Next(fields) is NameToken { Data: "D" } &&
-                ReadOriginalValue(fields, destination, out _, out _) && Next(fields) is null;
+            // Parsed equality cannot distinguish repeated or escaped duplicate keys.
+            // Qualify every original field, including the optional action identity.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (Next(fields) is { } fieldToken)
+            {
+                if (fieldToken is not NameToken field || !seen.Add(field.Data) ||
+                    !expected.TryGet(field, out var fieldValue) || !ReadOriginalValue(fields, fieldValue, out _, out _)) return false;
+            }
+            return seen.Count == expected.Data.Count;
         }
         return false;
     }

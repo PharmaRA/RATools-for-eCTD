@@ -9,6 +9,132 @@ namespace RATools.Tests.PackageValidation;
 
 public sealed class PdfNamedDestinationIndexTests
 {
+    public static IEnumerable<object[]> GoToDestinationCases()
+    {
+        foreach (var inline in new[] { false, true })
+            foreach (var byteString in new[] { false, true })
+                foreach (var indirectD in new[] { false, true })
+                    foreach (var typed in new[] { false, true }) yield return [inline, byteString, indirectD, typed];
+    }
+
+    [Theory]
+    [MemberData(nameof(GoToDestinationCases))]
+    public void NamedGoToDictionaryAllFormsKeepExactPageEvidence(bool inline, bool byteString, bool indirectD, bool typed)
+    {
+        foreach (var page in new[] { "3 0 R", "99 0 R", "3 1 R" })
+        {
+            var array = "[" + page + " /XYZ null null 0]";
+            var objectNumber = (byteString ? 9 : 8) + (inline ? 0 : 1);
+            var destination = indirectD ? objectNumber + " 0 R" : array;
+            var dictionary = "<< " + (typed ? "/Ty#70e /Action " : "") + "/D " + destination + " /#53 %action\n /Go#54o >>";
+            var index = Inspect(BuildGoToDictionary(dictionary, inline, byteString, indirectD ? [array] : []));
+            Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+            var missing = byteString ? index.MissingPageByteStrings : index.MissingPageNames;
+            if (page == "3 0 R") Assert.Empty(missing);
+            else Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(missing));
+        }
+    }
+
+    [Theory]
+    [InlineData("/S /GoToR")]
+    [InlineData("/S /URI")]
+    [InlineData("/S (GoTo)")]
+    [InlineData("/S null")]
+    [InlineData("/S 11 0 R")]
+    [InlineData("/Type /Action")]
+    [InlineData("/S /GoTo /Type /Other")]
+    [InlineData("/S /GoTo /Type null")]
+    [InlineData("/S /GoTo /Type 11 0 R")]
+    [InlineData("/S /GoTo /Next null")]
+    [InlineData("/S /GoTo /Next << /S /GoTo /D [3 0 R /Fit] >>")]
+    [InlineData("/S /GoTo /F (other.pdf)")]
+    [InlineData("/S /GoTo /Custom true")]
+    [InlineData("/S /GoTo /S /GoTo")]
+    [InlineData("/S /GoTo /#53 /GoTo")]
+    [InlineData("/S /URI /S /GoTo")]
+    [InlineData("/S /GoTo /Type /Action /Type /Action")]
+    [InlineData("/S /GoTo /Type /Other /Ty#70e /Action")]
+    [InlineData("/S /GoTo /D [99 0 R /Fit]")]
+    public void NamedGoToDictionaryUnqualifiedAttributesPreserveInventory(string attributes)
+    {
+        var dictionary = "<< /D [99 0 R /Fit] " + attributes + " >>";
+        foreach (var inline in new[] { false, true })
+            foreach (var byteString in new[] { false, true })
+            {
+                var index = Inspect(BuildGoToDictionary(dictionary, inline, byteString));
+                Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+                Assert.Empty(byteString ? index.MissingPageByteStrings : index.MissingPageNames);
+            }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NamedGoToInlineQualificationDoesNotBorrowEqualAction(bool invalidFirst)
+    {
+        const string valid = "<< /S /GoTo /Type /Action /D [99 0 R /Fit] >>";
+        const string duplicate = "<< /S /GoTo /#53 /GoTo /Type /Action /D [99 0 R /Fit] >>";
+        var first = invalidFirst ? duplicate : valid;
+        var second = invalidFirst ? valid : duplicate;
+        var names = Inspect(Build("/Dests 7 0 R", "<< /A " + first + " /B " + second + " >>"));
+        Assert.True(names.NamesComplete);
+        Assert.Equal(invalidFirst ? "B" : "A", Assert.Single(names.MissingPageNames));
+        var strings = Inspect(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(A) " + first + " (B) " + second + "] >>"));
+        Assert.True(strings.ByteStringsComplete);
+        Assert.Equal(invalidFirst ? "42" : "41", Assert.Single(strings.MissingPageByteStrings));
+    }
+
+    [Fact]
+    public void NamedGoToDictionaryActionFieldsConsumeWorkBudget()
+    {
+        using var stream = new MemoryStream(BuildGoToDictionary("<< /D [99 0 R /Fit] /S /GoTo /Type /Action >>", true, false));
+        using var document = PdfDocument.Open(stream);
+        PdfNamedDestinationIndex Read(int work)
+        {
+            var remaining = work;
+            var original = new PdfPigNullActivationReader(stream, new(), () =>
+            {
+                if (remaining-- <= 0) throw new PdfInspectionLimitException("action-fields-budget");
+            }, CancellationToken.None);
+            return new PdfPigNamedDestinationIndexReader(document.Structure.GetObject, (_, _) => true,
+                new(), CancellationToken.None, _ => false, qualifyInlineDictionary: (owner, key, index, expected) =>
+                    original.CheckInlineDictionary(owner, document.Structure.GetObject(owner), key, index, expected))
+                .Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        }
+        var sufficient = Enumerable.Range(1, 128).First(work => Read(work).MissingPageNames.Count == 1);
+        var limited = Read(sufficient - 1);
+        Assert.True(limited.NamesComplete);
+        Assert.Empty(limited.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void NamedGoToDictionaryRetainsMissingPage(bool inline, bool byteString, bool typed)
+    {
+        var dictionary = "<< /S /GoTo " + (typed ? "/Type /Action " : "") + "/D [99 0 R /Fit] >>";
+        var index = Inspect(BuildGoToDictionary(dictionary, inline, byteString));
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
+    private static byte[] BuildGoToDictionary(string dictionary, bool inline, bool byteString, params string[] extra)
+    {
+        var objects = new List<string>();
+        var value = inline ? dictionary : byteString ? "9 0 R" : "8 0 R";
+        if (byteString) { objects.Add("<< /Dests 8 0 R >>"); objects.Add("<< /Names [(Missing) " + value + "] >>"); }
+        else objects.Add("<< /Missing " + value + " >>");
+        if (!inline) objects.Add(dictionary);
+        objects.AddRange(extra);
+        return Build(byteString ? "/Names 7 0 R" : "/Dests 7 0 R", objects.ToArray());
+    }
+
     public static IEnumerable<object[]> NamedViewCases()
     {
         string[] views = ["Fit", "FitB", "FitH null", "FitV -10", "FitBH 20", "FitBV null", "FitR -10 -20 100 200", "XYZ null 10 0"];
@@ -288,7 +414,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("<< /D [99 0 R /Fit] /D [3 0 R /Fit] >>")]
     [InlineData("<< /D [3 0 R /Fit] /D [99 0 R /Fit] >>")]
     [InlineData("<< /D [99 0 R /Fit] /#44 [99 0 R /Fit] >>")]
-    [InlineData("<< /D [99 0 R /Fit] /S /GoTo >>")]
+    [InlineData("<< /D [99 0 R /Fit] /S /GoToR >>")]
     [InlineData("<< /D [99 0 R /XYZ null null -1] >>")]
     [InlineData("<< /D [99 0 R /Fit null] >>")]
     [InlineData("<< /D 9 0 R /D null >>")]
@@ -433,7 +559,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("<< /D 9 0 R /D [3 0 R /Fit] >>")]
     [InlineData("<< /D [3 0 R /Fit] /#44 9 0 R >>")]
     [InlineData("<< /D 9 0 R /D 9 0 R >>")]
-    [InlineData("<< /D 9 0 R /S /GoTo >>")]
+    [InlineData("<< /D 9 0 R /S /GoToR >>")]
     [InlineData("<< /D 8 0 R >>")]
     public void DictionaryIndirectDRequiresUniqueOriginalDictionary(string dictionary)
     {
@@ -583,7 +709,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("[0 /Fit]")]
     [InlineData("9 0 R")]
     [InlineData("8 0 R")]
-    [InlineData("<< /D 9 0 R /S /GoTo >>")]
+    [InlineData("<< /D 9 0 R /S /GoToR >>")]
     public void NamedArrayUnsupportedShapesRemainUnknown(string value)
     {
         var index = Inspect(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", value, "[99 0 R /Fit]"));
@@ -710,7 +836,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("<< /D [99 0 R /Fit] /D [3 0 R /Fit] >>")]
     [InlineData("<< /D [3 0 R /Fit] /D [99 0 R /Fit] >>")]
     [InlineData("<< /D [99 0 R /Fit] /#44 [99 0 R /Fit] >>")]
-    [InlineData("<< /D [99 0 R /Fit] /S /GoTo >>")]
+    [InlineData("<< /D [99 0 R /Fit] /S /GoToR >>")]
     [InlineData("<< /D null >>")]
     [InlineData("<< /D (Missing) >>")]
     [InlineData("<< /D [0 /Fit] >>")]
