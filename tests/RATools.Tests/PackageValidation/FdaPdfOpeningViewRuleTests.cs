@@ -164,7 +164,9 @@ public sealed class FdaPdfOpeningViewRuleTests
     public void IndirectActionNamesConsumeSharedBudget(bool type)
     {
         var inspector = new PdfPigPackageInspector();
-        for (var budget = 1; budget <= 128; budget++)
+        // The pinned alpha parser requires 131 operations for this direct fixture.
+        // Search for that boundary; retain the exact indirect-operation deltas below.
+        for (var budget = 1; budget <= 256; budget++)
         {
             var limits = new PackageReadLimits { MaxPdfObjects = budget };
             using var direct = new MemoryStream(IndirectActionNamesPdf("<< /S /GoTo /Type /Action /D [3 0 R /Fit] >>"));

@@ -56,7 +56,7 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
 
     private bool Inspect(byte[] bytes, IndirectReference reference, DictionaryToken dictionary, bool requireNullActivation, bool streamObject)
     {
-        var scanner = Scanner(bytes, !requireNullActivation);
+        var scanner = Scanner(bytes);
         if (!Integer(Next(scanner), reference.ObjectNumber) || scanner.CurrentTokenStart != 0 ||
             !Integer(Next(scanner), reference.Generation) || Next(scanner) is not OperatorToken { Data: "obj" } ||
             Next(scanner) is not DictionaryToken) return false;
@@ -69,7 +69,7 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
         if (delimiter >= bytes.Length || bytes[(int)delimiter] is not (0 or 9 or 10 or 12 or 13 or 32 or (byte)'%')) return false;
         if (streamObject && bytes[(int)delimiter] is not (10 or 13)) return false;
 
-        var entries = Scanner(bytes.AsMemory(start + 2, end - start - 4), !requireNullActivation);
+        var entries = Scanner(bytes.AsMemory(start + 2, end - start - 4));
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var sawNull = false;
         while (Next(entries) is { } keyToken)
@@ -91,7 +91,7 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
         return (!requireNullActivation || sawNull) && seen.Count == dictionary.Data.Count;
     }
 
-    private CoreTokenScanner Scanner(ReadOnlyMemory<byte> bytes, bool usePdfDocEncoding) => new(new MemoryInputBytes(bytes), usePdfDocEncoding,
+    private CoreTokenScanner Scanner(ReadOnlyMemory<byte> bytes) => new(new MemoryInputBytes(bytes),
         new StackDepthGuard(limits.MaxPdfDepth), useLenientParsing: false);
 
     private IToken? Next(CoreTokenScanner scanner)

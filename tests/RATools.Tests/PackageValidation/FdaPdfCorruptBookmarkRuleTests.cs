@@ -147,7 +147,7 @@ public sealed class FdaPdfCorruptBookmarkRuleTests
     [InlineData(9, CheckStatus.Fail, CheckStatus.Fail)]
     public async Task SharedFindingAllowanceRetainsKnownFailureOnlyWhenAllocated(int limit, CheckStatus expected, CheckStatus contentStatus)
     {
-        var result = await Run(await Fixture("broken", limits: new() { MaxXmlFindings = limit }));
+        var result = await Run(await Fixture("broken", limits: new() { MaxXmlFindings = limit }, inheritPageZoom: true));
         Assert.Equal(expected, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
         Assert.Equal(contentStatus, Assert.Single(result.Checks, item => item.RuleId == "FDA47-3102").Status);
         Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == "FDA47-5117").Status);
@@ -289,7 +289,7 @@ public sealed class FdaPdfCorruptBookmarkRuleTests
         Assert.Equal(0, run.FindingCount);
     }
     private sealed record FixtureData(PackageDeliveryInput Input, PackageFileInspection Files, PackageStandardsContext Context, string Source, string Target);
-    private static async Task<FixtureData> Fixture(string scenario, bool targetFirst = false, bool history = false, string? date = "2026-11-25", PackageReadLimits? limits = null, bool missingSource = false)
+    private static async Task<FixtureData> Fixture(string scenario, bool targetFirst = false, bool history = false, string? date = "2026-11-25", PackageReadLimits? limits = null, bool missingSource = false, bool inheritPageZoom = false)
     {
         var snapshot = await new StandardsSnapshotService(new InMemoryStandardsSnapshotStore(), new FdaEctd322StandardsProfileProvider()).CaptureAsync("us-fda-ectd-3.2.2");
         if (missingSource)
@@ -307,7 +307,7 @@ public sealed class FdaPdfCorruptBookmarkRuleTests
         var action = scenario == "uri" ? "/A << /S /URI /URI (" + specification + ") >>" : "/A << /S /GoToR /F (" + specification + ") /D [0 /Fit] >>";
         var sourceBytes = scenario == "page-link" ? PdfPigPackageInspectorTests.Build(action) : scenario == "open-action" ?
             PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/OpenAction " + action[3..]) :
-            PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/Outlines 7 0 R", "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>", "<< /Title (target) /Parent 7 0 R " + action + " >>");
+            PdfPigPackageInspectorTests.Build(inheritPageZoom ? "/Dest [3 0 R /XYZ null null null]" : "/Dest [3 0 R /Fit]", "/Outlines 7 0 R", "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>", "<< /Title (target) /Parent 7 0 R " + action + " >>");
         byte[] targetBytes = scenario == "valid" ? PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]") : "not a PDF"u8.ToArray();
         var currentFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         if (scenario != "no-pdf") currentFiles[source] = sourceBytes;

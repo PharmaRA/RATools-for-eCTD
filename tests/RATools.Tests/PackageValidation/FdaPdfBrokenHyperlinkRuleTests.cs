@@ -264,7 +264,7 @@ public sealed class FdaPdfBrokenHyperlinkRuleTests
     [InlineData("wrong-page-parent", CheckStatus.NotEvaluated)]
     public async Task BoxFitKeepsCompletePageAndAnnotationIdentity(string scenario, CheckStatus expected)
     {
-        var result = await Run(await Fixture(Build("missing.pdf", scenario, "[0 /FitR 0 0 100 100]")));
+        var result = await Run(await Fixture(Build("missing.pdf", scenario, "[0 /FitR 0 0 100 100]", inheritUnrelatedPageZoom: true)));
         var facts = Assert.Single(result.Documents).Facts!;
         if (scenario == "wrong-page-parent") { Assert.NotNull(facts.Basics.ParseError); Assert.Empty(facts.HyperlinkFiles); }
         else Assert.Null(facts.Basics.ParseError);
@@ -801,14 +801,15 @@ public sealed class FdaPdfBrokenHyperlinkRuleTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private static byte[] Build(string target, string scenario = "link", string destination = "[0 /Fit]", string? specification = null)
+    private static byte[] Build(string target, string scenario = "link", string destination = "[0 /Fit]", string? specification = null, bool inheritUnrelatedPageZoom = false)
     {
         var file = scenario switch { "filespec" => "<< /Type /Filespec /F (" + target + ") >>", "conflict-uf" => "<< /F (" + target + ") /UF (other.pdf) >>", "unknown-filesystem" => "<< /FS /URL /F (" + target + ") >>", _ => "(" + target + ")" };
         if (specification is not null) file = specification;
         var action = scenario == "uri" ? "<< /S /URI /URI (" + target + ") >>" : "<< /S /GoToR /F " + file + " /D " + destination + (scenario == "next" ? " /Next << /S /GoToR /F (other.pdf) /D [0 /Fit] >>" : "") + " >>";
-        if (scenario == "bookmark") return PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/Outlines 7 0 R",
+        var unrelatedPageDestination = inheritUnrelatedPageZoom ? "/Dest [3 0 R /XYZ null null null]" : "/Dest [3 0 R /Fit]";
+        if (scenario == "bookmark") return PdfPigPackageInspectorTests.Build(unrelatedPageDestination, "/Outlines 7 0 R",
             "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >>", "<< /Title (bookmark) /Parent 7 0 R /A " + action + " >>");
-        if (scenario == "open-action") return PdfPigPackageInspectorTests.Build("/Dest [3 0 R /Fit]", "/OpenAction " + action);
+        if (scenario == "open-action") return PdfPigPackageInspectorTests.Build(unrelatedPageDestination, "/OpenAction " + action);
         var properties = "/A " + action + (scenario == "owner" ? " /P 3 0 R" : scenario == "wrong-owner" ? " /P 2 0 R" : "") +
             (scenario == "hidden" ? " /F 2" : "") + (scenario == "conflict" ? " /Dest [3 0 R /Fit]" : "");
         var text = Encoding.ASCII.GetString(PdfPigPackageInspectorTests.Build(properties));

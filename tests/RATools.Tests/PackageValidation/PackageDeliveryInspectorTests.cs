@@ -51,7 +51,7 @@ public sealed class PackageDeliveryInspectorTests
         Assert.True(report.ExecutionCompleted);
         Assert.False(report.IsReadyForFinalization);
         Assert.Equal(input.InputDigest, report.Binding.InputManifestDigest);
-        Assert.Contains("pdfpig-0.1.15", report.Binding.EngineVersion, StringComparison.Ordinal);
+        Assert.Contains("pdfpig-0.1.17-alpha-202610070034-bdbc5", report.Binding.EngineVersion, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Checks.SelectMany(check => check.Findings), finding => finding.Code == "UNREFERENCED_DELIVERY_FILE");
     }
 

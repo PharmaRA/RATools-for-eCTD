@@ -598,11 +598,15 @@ public sealed class FdaPdfBrokenBookmarkRuleTests
     }
 
     [Fact]
-    public async Task CyclicNavigationLimitCannotProveMissingBookmarkFile()
+    public async Task CyclicNavigationRemainsIncompleteAndCannotProveMissingBookmarkFile()
     {
         var result = await Run(await Fixture(Build("missing.pdf", "cycle"), limits: new() { MaxPdfLinks = 8 }));
         Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
-        Assert.Contains(result.Checks.SelectMany(item => item.Findings), item => item.Code == "PDF_INSPECTION_LIMIT");
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.False(facts.NavigationComplete);
+        Assert.Empty(facts.BookmarkFiles);
+        Assert.Contains(result.Checks.SelectMany(item => item.Findings), item => item.Code == "PDF_LINK_INVENTORY_INCOMPLETE");
     }
 
     [Theory]

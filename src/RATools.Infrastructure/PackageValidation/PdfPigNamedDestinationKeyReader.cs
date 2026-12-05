@@ -1,4 +1,3 @@
-using System.Text;
 using RATools.Application.PackageValidation;
 using UglyToad.PdfPig.Tokens;
 
@@ -21,15 +20,17 @@ internal static class PdfPigNamedDestinationKeyReader
         }
         ReadOnlyMemory<byte> bytes;
         if (value is HexToken hex) bytes = hex.Memory;
-        else if (value is StringToken text && text.EncodedWith is StringToken.Encoding.PdfDocEncoding or StringToken.Encoding.Iso88591)
+        else if (value is StringToken text)
         {
-            if (text.Data.Length == 0 || text.Data.Length > maxBytes) return null;
-            foreach (var character in text.Data)
+            if (text.Memory.Length == 0 || text.Memory.Length > maxBytes) return null;
+            foreach (var character in text.Memory.Span)
             {
                 tick();
-                if (character > 127) return null;
+                // These bytes decode to non-ASCII diacritics in PdfDocEncoding.
+                // Keep the pre-upgrade literal-name qualification boundary.
+                if (character is >= 24 and <= 31 or > 127) return null;
             }
-            bytes = Encoding.ASCII.GetBytes(text.Data);
+            bytes = text.Memory;
         }
         else return null;
         if (bytes.Length == 0 || bytes.Length > maxBytes) return null;

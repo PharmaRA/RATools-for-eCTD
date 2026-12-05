@@ -10,6 +10,63 @@ namespace RATools.Tests.PackageValidation;
 public sealed class PdfNamedDestinationIndexTests
 {
     [Theory]
+    [InlineData(24)]
+    [InlineData(25)]
+    [InlineData(26)]
+    [InlineData(27)]
+    [InlineData(28)]
+    [InlineData(29)]
+    [InlineData(30)]
+    [InlineData(31)]
+    public void PdfDocEncodingDiacriticBytesRemainUnqualified(int value)
+    {
+        var literal = new StringToken(new[] { (byte)value });
+        Assert.Null(PdfPigNamedDestinationKeyReader.Read(literal, 1024, () => { }));
+        var escaped = "\\" + Convert.ToString(value, 8).PadLeft(3, '0');
+        var index = InspectOriginal("/Names 7 0 R", "<< /Dests 8 0 R >>",
+            "<< /Names [(" + escaped + ") [3 0 R /Fit]] >>");
+        Assert.False(index.ByteStringsComplete);
+        Assert.Empty(index.ByteStrings);
+    }
+
+    [Theory]
+    [InlineData("self")]
+    [InlineData("ancestor")]
+    [InlineData("odd-pairs")]
+    public void MalformedNameTreesReturnUnknownThroughFullInspector(string scenario)
+    {
+        var bytes = scenario switch
+        {
+            "self" => Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Kids [8 0 R] >>"),
+            "ancestor" => Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Kids [9 0 R] >>",
+                "<< /Limits [(A) (A)] /Kids [8 0 R] >>"),
+            _ => Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(A)] >>")
+        };
+        using var stream = new MemoryStream(bytes);
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal(1, facts.Basics.PageCount);
+        var index = Assert.IsType<PdfNamedDestinationIndex>(facts.NamedDestinationIndex);
+        Assert.False(index.ByteStringsComplete);
+        Assert.Empty(index.ByteStrings);
+        using var publicationStream = new MemoryStream(bytes);
+        var publication = new RATools.Infrastructure.Publishing.Validation.Pdf.PdfPigPdfInspector()
+            .Inspect(publicationStream, "m5/report.pdf");
+        Assert.Null(publication.ParseError);
+        Assert.Equal(1, publication.PageCount);
+    }
+
+    [Fact]
+    public void CyclicNameTreeDoesNotOverrideCancellation()
+    {
+        using var stream = new MemoryStream(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Kids [8 0 R] >>"));
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => new PdfPigPackageInspector()
+            .Inspect(stream, "0001/report.pdf", new(), cancellation.Token));
+    }
+
+    [Theory]
     [InlineData("absent")]
     [InlineData("dictionary")]
     [InlineData("single-node")]
@@ -243,7 +300,7 @@ public sealed class PdfNamedDestinationIndexTests
 
         void Add(int number, string raw)
         {
-            var scanner = new CoreTokenScanner(new MemoryInputBytes(System.Text.Encoding.ASCII.GetBytes(raw)), true,
+            var scanner = new CoreTokenScanner(new MemoryInputBytes(System.Text.Encoding.ASCII.GetBytes(raw)),
                 new StackDepthGuard(64), useLenientParsing: false);
             Assert.True(scanner.MoveNext());
             var dictionary = Assert.IsType<DictionaryToken>(scanner.CurrentToken);

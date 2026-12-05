@@ -28,7 +28,7 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.8" />
-    <PackageReference Include="PdfPig" Version="0.1.15" />
+    <PackageReference Include="PdfPig" Version="0.1.17-alpha-202610070034-bdbc5" />
     <!-- Pinned to patched versions to clear transitive advisories flagged by the
          dependency vulnerability scan (GHSA-8g4q-xg66-9fp4, GHSA-qj66-m88j-hmgj). -->
     <PackageReference Include="System.Text.Json" Version="8.0.5" />

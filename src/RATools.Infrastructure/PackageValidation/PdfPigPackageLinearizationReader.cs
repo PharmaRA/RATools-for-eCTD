@@ -28,7 +28,7 @@ internal static class PdfPigPackageLinearizationReader
                 if (used < 9 || !bytes.AsSpan(0, 5).SequenceEqual("%PDF-"u8) || bytes[5] is < (byte)'0' or > (byte)'9' || bytes[6] != '.' ||
                     bytes[7] is < (byte)'0' or > (byte)'9' || bytes[8] is not ((byte)'\r' or (byte)'\n')) return PdfLinearizationStatus.Unknown;
                 var input = new MemoryInputBytes(bytes.AsMemory(0, used));
-                var scanner = new CoreTokenScanner(input, false, new StackDepthGuard(limits.MaxPdfDepth), useLenientParsing: false);
+                var scanner = new CoreTokenScanner(input, new StackDepthGuard(limits.MaxPdfDepth), useLenientParsing: false);
                 var work = Math.Min(limits.MaxPdfObjects, 64);
                 if (Next() is not NumericToken number || number.HasDecimalPlaces || number.Long <= 0 ||
                     Next() is not NumericToken generation || generation.HasDecimalPlaces || generation.Long is < 0 or > 65535 ||
@@ -60,7 +60,7 @@ internal static class PdfPigPackageLinearizationReader
                     !bytes.AsSpan((int)firstStart, 2).SequenceEqual("<<"u8) ||
                     !bytes.AsSpan((int)firstEnd - 2, 2).SequenceEqual(">>"u8)) return unqualified;
                 var entries = new CoreTokenScanner(new MemoryInputBytes(bytes.AsMemory((int)firstStart + 2,
-                    (int)(firstEnd - firstStart) - 4)), false, new StackDepthGuard(limits.MaxPdfDepth), useLenientParsing: false);
+                    (int)(firstEnd - firstStart) - 4)), new StackDepthGuard(limits.MaxPdfDepth), useLenientParsing: false);
                 var keys = new HashSet<string>(StringComparer.Ordinal);
                 var expectingKey = true;
                 string? currentKey = null;

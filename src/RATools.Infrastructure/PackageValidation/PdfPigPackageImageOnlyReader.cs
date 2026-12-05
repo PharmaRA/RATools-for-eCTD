@@ -30,7 +30,7 @@ internal sealed class PdfPigPackageImageOnlyReader(PdfDocument document, Func<IT
                     Resolve(Get(page.Dictionary, "Resources")) is not DictionaryToken resources || HasAny(resources, "Properties", "ExtGState") ||
                     Resolve(Get(resources, "XObject")) is not DictionaryToken objects ||
                     ReadContent(Get(page.Dictionary, "Contents")) is not { } content) return PdfImageOnlyStatus.Unknown;
-                var scanner = new CoreTokenScanner(new MemoryInputBytes(content), false,
+                var scanner = new CoreTokenScanner(new MemoryInputBytes(content),
                     new StackDepthGuard(limits.MaxPdfDepth), useLenientParsing: false);
                 var operands = new List<IToken>(); var depth = 0; var images = 0;
                 while (scanner.MoveNext())

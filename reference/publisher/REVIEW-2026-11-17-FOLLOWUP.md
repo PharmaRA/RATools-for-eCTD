@@ -1,5 +1,9 @@
 # 2026-11-17 审阅后续执行账本
 
+**第351条：固定PdfPig alpha升级及专项兼容回归已完成。** 用户已明确批准固定版本 `0.1.17-alpha-202610070034-bdbc5`；两个生产入口的循环名称树安全返回、畸形索引保持未知。完成扫描器/StringToken API适配，8个PDFDocEncoding字节边界先红后绿，PdfPig-v102。33类124组4802唯一用例全部执行，候选初次4795过/7败；旧夹具失败全部在最终28项回归通过。最终生产修正另有321项核心/版本、143项命名消费者通过。结果跨构建，不称同构建全套4802/4802。最终三个项目构建0、零警告/错误，14个交付输入与manifest绑定，7个DLL与固定包匹配；主代理限定只读自审完成。原规则统计67 Implemented/56 Partial/24 NotAssessed及剩余80不变，完整解析隔离、其余规则和Formal资格继续留队。
+
+真实restore仍失败：原DeleteOnClose锁问题以仅供本次恢复的保留锁钩子验证，随后网络NU1301及资产原子替换被保护器拒绝；本轮使用包摘要/依赖图核对后的离线资产构建，不声称成功restore。两次大组600秒超时124、首构建14个API错误、8项边界红测及旧夹具失败完整留证。详细过程与精确验证边界见 [固定alpha专项记录](PDFPIG-ALPHA-COMPATIBILITY.md)；汇总 `.artifacts/local-check/pdfpig-alpha-restore-20261205/aggregate.json`，副本 `backups/pdfpig-alpha-upgrade-20261205/evidence/`。最终构建26/26、测试5/5受保护且停止；已结束bin/obj回收，保留证据与必要包缓存。下一阶段仍按原固定队列推进可独立项，不重新要求用户批准alpha选择。
+
 **第350条：循环名称树上游修复和预发布候选探针。** 已确认当前PdfPig0.1.15和最新稳定版0.1.16均未包含循环名称树修复；后置名称索引无法防护PdfDocument.Open内部递归。首个确认含修复的候选为 `0.1.17-alpha-202610070034-bdbc5`，源提交 `bdbc5f47fdbca11542db7ee876426ee601374427` 包含修复提交 `dff32af4d29a787da1e562e177b4922913c0a750`（ahead3/behind0）。候选包SHA256 `a6be838668cec582a0499fbe4da848914f5a9695d891d7e49345953d44c27437`。独立受保护探针的自循环、祖先循环、正常树、奇数Names数组4/4成功打开1页，退出0，2/2进程保护并停止。首次因保留目录非空被保护器拒绝，修正后执行；项目依赖未修改，未做全应用兼容/取消/资源资格。下一步需选择固定alpha升级并完成专项回归，或稳定依赖加解析进程隔离。原崩溃欠账仍未关闭，剩余80。
 
 证据：`.artifacts/local-check/pdf-cycle-probe-20261204/qualification.json`、`probe.log`、`probe.process.json`；脚本/回执副本 `backups/pdf-cycle-probe-20261204/evidence/`。上游依据：[循环修复](https://github.com/UglyToad/PdfPig/commit/dff32af4d29a787da1e562e177b4922913c0a750)、[候选源提交包含关系](https://github.com/UglyToad/PdfPig/compare/dff32af4d29a787da1e562e177b4922913c0a750...bdbc5f47fdbca11542db7ee876426ee601374427)、[最新稳定版](https://github.com/UglyToad/PdfPig/releases/tag/v0.1.16)。探针包、程序集和临时脚本已回收，保留副本；348–350条中文编码问题已修复，代码和测试证据不受影响。

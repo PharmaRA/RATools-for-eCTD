@@ -124,15 +124,16 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         Tick();
         ReadOnlyMemory<byte> bytes;
         if (value is HexToken hex) bytes = hex.Memory;
-        else if (value is StringToken text && text.EncodedWith is StringToken.Encoding.PdfDocEncoding or StringToken.Encoding.Iso88591)
+        else if (value is StringToken text)
         {
-            if (text.Data.Length > _bytes) return null;
-            foreach (var character in text.Data)
+            if (text.Memory.Length > _bytes) return null;
+            foreach (var character in text.Memory.Span)
             {
                 Tick();
-                if (character > 127) return null;
+                // Preserve the pre-upgrade PdfDocEncoding qualification boundary.
+                if (character is >= 24 and <= 31 or > 127) return null;
             }
-            bytes = Encoding.ASCII.GetBytes(text.Data);
+            bytes = text.Memory;
         }
         else return null;
         if (bytes.Length == 0 || bytes.Length > _bytes) return null;

@@ -466,11 +466,15 @@ public sealed class FdaPdfVersionRuleTests
     }
 
     [Fact]
-    public async Task UnsupportedParserVersionCannotSupplyQualifiedDeclaration()
+    public async Task ParsedPdf20RemainsOutsideQualifiedVersionPolicy()
     {
         var result = await Run(await Fixture(Build("2.0")));
-        Assert.NotNull(Assert.Single(result.Documents).Facts!.Basics.ParseError);
-        Assert.Equal(CheckStatus.NotEvaluated, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+        var facts = Assert.Single(result.Documents).Facts!;
+        Assert.Null(facts.Basics.ParseError);
+        Assert.Equal("2.0", Assert.IsType<PdfVersionDeclaration>(facts.VersionDeclaration).HeaderVersion);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
     }
 
     [Theory]
