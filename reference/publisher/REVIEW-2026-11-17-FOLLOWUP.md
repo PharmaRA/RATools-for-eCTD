@@ -1,5 +1,7 @@
 # 2026-11-17 审阅后续执行账本
 
+**第353条：FDA5102命名目标页缺失增量完成。** 共享前置已提交 `485e0e1`。只在原始资格命名键唯一匹配、冻结缺页事实唯一匹配、独立捕获目标完整页数一致时报告named-destination-page失败；两观察顺序、历史目标、类型/未知值、事实冲突、额度、取消与Partial报告均验证。8项真实红测全败，最终同构建294/294（核心151、消费者143）及限定自审通过，五输入绑定。目录167条canonical `58452b7c26d1e08e6565992fdf86003a4fd6474dd3d73ea350808eda304b3c74`，inventory与sidecar单独核对。PDF-validator-v94、PdfPig-v103；仍Partial，剩余80。聚合 `.artifacts/local-check/fda5102-named-page-helper-20261205/aggregate.json`，副本 `backups/fda5102-named-page-20261205/evidence/`；两轮bin/obj回收。下一项5202消费同一共享事实。
+
 **第352条：命名目标缺页事实共享前置完成。** 固定alpha升级已提交 `3c8aafc`。依据实际读取的PDF Reference第582–584页，只为完整原始索引中的直接 `[page-ref /Fit]` 发布完整原始页树证明的缺页事实；两名称空间独立冻结，未知页树/其他目标形式不推断，后部失败撤销新增事实但不撤销完整键清单。四项红测全败，首候选CA1859后修正，同构建293/293（核心150、消费者143）、四输入绑定及限定自审通过。PdfPig-v103，业务规则尚未消费，目录及剩余80不变。下一步5102再5202消费。详见 [共享前置记录](PDF-NAMED-PAGE-FACTS.md) 与 `.artifacts/local-check/pdf-named-page-facts-20261205/aggregate.json`；证据副本 `backups/pdf-named-page-facts-20261205/evidence/`，已结束bin/obj仅回收。
 
 **第351条：固定PdfPig alpha升级及专项兼容回归已完成。** 用户已明确批准固定版本 `0.1.17-alpha-202610070034-bdbc5`；两个生产入口的循环名称树安全返回、畸形索引保持未知。完成扫描器/StringToken API适配，8个PDFDocEncoding字节边界先红后绿，PdfPig-v102。33类124组4802唯一用例全部执行，候选初次4795过/7败；旧夹具失败全部在最终28项回归通过。最终生产修正另有321项核心/版本、143项命名消费者通过。结果跨构建，不称同构建全套4802/4802。最终三个项目构建0、零警告/错误，14个交付输入与manifest绑定，7个DLL与固定包匹配；主代理限定只读自审完成。原规则统计67 Implemented/56 Partial/24 NotAssessed及剩余80不变，完整解析隔离、其余规则和Formal资格继续留队。
