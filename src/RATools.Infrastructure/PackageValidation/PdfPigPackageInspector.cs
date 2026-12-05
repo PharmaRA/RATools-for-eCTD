@@ -10,7 +10,7 @@ namespace RATools.Infrastructure.PackageValidation;
 
 public sealed class PdfPigPackageInspector : IPackagePdfInspector
 {
-    public string EngineVersion => "pdfpig-0.1.17-alpha-202610070034-bdbc5/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v102";
+    public string EngineVersion => "pdfpig-0.1.17-alpha-202610070034-bdbc5/package-navigation-forms-xfa-content-fonts-version-linearization-view-annotations-image-bookmarks-pages-actions-external-inactive-zoom-hyperlinks-pages-actions-external-inactive-zoom-v103";
     public PackagePdfFacts Inspect(Stream stream, string logicalPath, PackageReadLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -179,6 +179,7 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
         public PdfNamedDestinationIndex ReadNamedDestinationIndex(Stream stream)
         {
             var original = new PdfPigNullActivationReader(stream, limits, () => Count(0), cancellationToken);
+            bool? pagesQualified = null;
             return new PdfPigNamedDestinationIndexReader(reference =>
             {
                 Count(0);
@@ -191,7 +192,23 @@ public sealed class PdfPigPackageInspector : IPackagePdfInspector
                 var source = document.Structure.GetObject(reference);
                 cancellationToken.ThrowIfCancellationRequested();
                 return original.CheckDictionary(reference, source, expected);
-            }, limits, cancellationToken).Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+            }, limits, cancellationToken, page =>
+            {
+                Count(0);
+                if (pagesQualified is null)
+                {
+                    pagesQualified = _pageNumbers.Count == document.NumberOfPages && _pages.Count == document.NumberOfPages &&
+                        new PdfPigPackagePageTreeReader(Resolve, limits, cancellationToken, (reference, expected) =>
+                        {
+                            Count(0);
+                            var source = document.Structure.GetObject(reference.Data);
+                            cancellationToken.ThrowIfCancellationRequested();
+                            return original.CheckDictionary(reference.Data, source, expected);
+                        }).Read(document.Structure.Catalog.CatalogDictionary, document.NumberOfPages) == document.NumberOfPages;
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                return pagesQualified.Value ? _pageNumbers.ContainsKey(page) : null;
+            }).Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
         }
         public IReadOnlyList<PdfBookmarkFileTarget> ReadBookmarkFiles(Stream stream)
         {

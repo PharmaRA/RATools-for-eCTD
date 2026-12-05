@@ -6,12 +6,15 @@ using UglyToad.PdfPig.Tokens;
 namespace RATools.Infrastructure.PackageValidation;
 
 internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, ObjectToken?> readObject,
-    Func<IndirectReference, DictionaryToken, bool> qualifyDictionary, PackageReadLimits limits, CancellationToken token)
+    Func<IndirectReference, DictionaryToken, bool> qualifyDictionary, PackageReadLimits limits, CancellationToken token,
+    Func<IndirectReference, bool?>? containsQualifiedPage = null)
 {
     private int _work = limits.MaxPdfObjects;
     private int _keys;
     private long _bytes = Math.Min(limits.MaxFileBytes, 1024 * 1024);
     private readonly HashSet<IndirectReference> _seen = [];
+    private readonly List<(string Key, IndirectReference Page)> _namePages = [];
+    private readonly List<(string Key, IndirectReference Page)> _stringPages = [];
 
     internal PdfNamedDestinationIndex Read(IndirectReference root, DictionaryToken catalog)
     {
@@ -29,7 +32,10 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         var strings = new List<string>();
         var namesComplete = Attempt(() => ReadNames(catalog, names));
         var stringsComplete = Attempt(() => ReadStrings(catalog, strings));
-        return new(namesComplete, namesComplete ? names : [], stringsComplete, stringsComplete ? strings : []);
+        var missingNames = namesComplete ? MissingPages(_namePages) : [];
+        var missingStrings = stringsComplete ? MissingPages(_stringPages) : [];
+        return new(namesComplete, namesComplete ? names : [], stringsComplete, stringsComplete ? strings : [],
+            missingNames, missingStrings);
     }
 
     private bool Attempt(Func<bool> read)
@@ -60,6 +66,7 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
             if (entry.Value is NullToken) continue;
             if (entry.Value is not (ArrayToken or DictionaryToken or IndirectReferenceToken)) return false;
             names.Add(entry.Key);
+            RetainPage(entry.Key, entry.Value, _namePages);
         }
         names.Sort(StringComparer.Ordinal);
         return true;
@@ -102,6 +109,7 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
                     pairs.Data[index + 1] is not (ArrayToken or DictionaryToken or IndirectReferenceToken)) return false;
                 first ??= key; last = key;
                 strings.Add(key);
+                RetainPage(key, pairs.Data[index + 1], _stringPages);
             }
         }
         else
@@ -140,6 +148,34 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         _bytes -= bytes.Length;
         foreach (var unused in bytes.Span) Tick();
         return Convert.ToHexString(bytes.Span);
+    }
+
+    private void RetainPage(string key, IToken value, List<(string Key, IndirectReference Page)> pages)
+    {
+        // PDF Reference 1.7 pp. 582/584: a named explicit destination uses a
+        // page-object reference within the document that owns the name index.
+        if (containsQualifiedPage is not null && value is ArrayToken { Length: 2 } array &&
+            array.Data[0] is IndirectReferenceToken page && array.Data[1] is NameToken { Data: "Fit" })
+            pages.Add((key, page.Data));
+    }
+
+    private List<string> MissingPages(List<(string Key, IndirectReference Page)> pages)
+    {
+        var missing = new List<string>();
+        if (containsQualifiedPage is null) return missing;
+        var complete = Attempt(() =>
+        {
+            foreach (var page in pages)
+            {
+                Tick();
+                var present = containsQualifiedPage(page.Page);
+                token.ThrowIfCancellationRequested();
+                if (present == false) missing.Add(page.Key);
+            }
+            return true;
+        });
+        // A failed supplementary value scan must not revoke the key inventory.
+        return complete ? missing : [];
     }
 
     private DictionaryToken? Dictionary(IndirectReference reference)

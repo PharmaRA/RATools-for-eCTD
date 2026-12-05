@@ -1,5 +1,7 @@
 # 2026-11-17 审阅后续执行账本
 
+**第352条：命名目标缺页事实共享前置完成。** 固定alpha升级已提交 `3c8aafc`。依据实际读取的PDF Reference第582–584页，只为完整原始索引中的直接 `[page-ref /Fit]` 发布完整原始页树证明的缺页事实；两名称空间独立冻结，未知页树/其他目标形式不推断，后部失败撤销新增事实但不撤销完整键清单。四项红测全败，首候选CA1859后修正，同构建293/293（核心150、消费者143）、四输入绑定及限定自审通过。PdfPig-v103，业务规则尚未消费，目录及剩余80不变。下一步5102再5202消费。详见 [共享前置记录](PDF-NAMED-PAGE-FACTS.md) 与 `.artifacts/local-check/pdf-named-page-facts-20261205/aggregate.json`；证据副本 `backups/pdf-named-page-facts-20261205/evidence/`，已结束bin/obj仅回收。
+
 **第351条：固定PdfPig alpha升级及专项兼容回归已完成。** 用户已明确批准固定版本 `0.1.17-alpha-202610070034-bdbc5`；两个生产入口的循环名称树安全返回、畸形索引保持未知。完成扫描器/StringToken API适配，8个PDFDocEncoding字节边界先红后绿，PdfPig-v102。33类124组4802唯一用例全部执行，候选初次4795过/7败；旧夹具失败全部在最终28项回归通过。最终生产修正另有321项核心/版本、143项命名消费者通过。结果跨构建，不称同构建全套4802/4802。最终三个项目构建0、零警告/错误，14个交付输入与manifest绑定，7个DLL与固定包匹配；主代理限定只读自审完成。原规则统计67 Implemented/56 Partial/24 NotAssessed及剩余80不变，完整解析隔离、其余规则和Formal资格继续留队。
 
 真实restore仍失败：原DeleteOnClose锁问题以仅供本次恢复的保留锁钩子验证，随后网络NU1301及资产原子替换被保护器拒绝；本轮使用包摘要/依赖图核对后的离线资产构建，不声称成功restore。两次大组600秒超时124、首构建14个API错误、8项边界红测及旧夹具失败完整留证。详细过程与精确验证边界见 [固定alpha专项记录](PDFPIG-ALPHA-COMPATIBILITY.md)；汇总 `.artifacts/local-check/pdfpig-alpha-restore-20261205/aggregate.json`，副本 `backups/pdfpig-alpha-upgrade-20261205/evidence/`。最终构建26/26、测试5/5受保护且停止；已结束bin/obj回收，保留证据与必要包缓存。下一阶段仍按原固定队列推进可独立项，不重新要求用户批准alpha选择。

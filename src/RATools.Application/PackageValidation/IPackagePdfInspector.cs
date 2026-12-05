@@ -16,12 +16,15 @@ public sealed record PdfNamedDestination(string Name, int? PageNumber, bool Inva
 public sealed record PdfNamedDestinationKey(string Value, bool IsByteString = false);
 
 public sealed class PdfNamedDestinationIndex(bool namesComplete, IEnumerable<string> names,
-    bool byteStringsComplete, IEnumerable<string> byteStrings)
+    bool byteStringsComplete, IEnumerable<string> byteStrings,
+    IEnumerable<string>? missingPageNames = null, IEnumerable<string>? missingPageByteStrings = null)
 {
     public bool NamesComplete { get; } = namesComplete;
     public IReadOnlyList<string> Names { get; } = Array.AsReadOnly(names.ToArray());
     public bool ByteStringsComplete { get; } = byteStringsComplete;
     public IReadOnlyList<string> ByteStrings { get; } = Array.AsReadOnly(byteStrings.ToArray());
+    public IReadOnlyList<string> MissingPageNames { get; } = Array.AsReadOnly((missingPageNames ?? []).ToArray());
+    public IReadOnlyList<string> MissingPageByteStrings { get; } = Array.AsReadOnly((missingPageByteStrings ?? []).ToArray());
 }
 
 public enum PdfContentProcessingStatus { Unknown, Processed, InvalidContent, Encrypted, ResourceLimited, InputUnavailable }

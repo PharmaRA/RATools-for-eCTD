@@ -10,6 +10,119 @@ namespace RATools.Tests.PackageValidation;
 public sealed class PdfNamedDestinationIndexTests
 {
     [Theory]
+    [InlineData(false, "99 0 R")]
+    [InlineData(true, "99 0 R")]
+    [InlineData(false, "3 1 R")]
+    [InlineData(true, "3 1 R")]
+    public void CompleteNamedFitDestinationRetainsMissingPage(bool byteString, string page)
+    {
+        var bytes = byteString
+            ? Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(Missing) [" + page + " /Fit]] >>")
+            : Build("/Dests 7 0 R", "<< /Missing [" + page + " /Fit] >>");
+        using var stream = new MemoryStream(bytes);
+        var facts = new PdfPigPackageInspector().Inspect(stream, "0001/report.pdf", new(), CancellationToken.None);
+        Assert.Null(facts.Basics.ParseError);
+        var index = Assert.IsType<PdfNamedDestinationIndex>(facts.NamedDestinationIndex);
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing",
+            Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
+    [Theory]
+    [InlineData("[3 0 R /Fit]")]
+    [InlineData("[0 /Fit]")]
+    [InlineData("[99 0 R /XYZ null null null]")]
+    [InlineData("[99 0 R /Fit null]")]
+    [InlineData("<< /D [99 0 R /Fit] >>")]
+    [InlineData("8 0 R")]
+    public void OtherNamedValuesDoNotAssertMissingPage(string destination)
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Target " + destination + " >>", "[99 0 R /Fit]"));
+        Assert.True(index.NamesComplete);
+        Assert.Equal("Target", Assert.Single(index.Names));
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Fact]
+    public void OriginalPageDictionaryConflictCannotAuthorizeMissingPage()
+    {
+        var source = System.Text.Encoding.ASCII.GetString(Build("/Dests 7 0 R", "<< /Missing [99 0 R /Fit] >>"));
+        const string mediaBox = "/MediaBox [0 0 612 792]";
+        var replacement = "/Parent 2 0 R".PadRight(mediaBox.Length);
+        Assert.Contains(mediaBox, source, StringComparison.Ordinal);
+        var index = Inspect(System.Text.Encoding.ASCII.GetBytes(source.Replace(mediaBox, replacement, StringComparison.Ordinal)));
+        Assert.True(index.NamesComplete);
+        Assert.Equal("Missing", Assert.Single(index.Names));
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData("<< /Names [(B) [99 0 R /Fit] (A) [99 0 R /Fit]] >>")]
+    [InlineData("<< /Names [(A) [99 0 R /Fit] (A) [99 0 R /Fit]] >>")]
+    public void IncompleteNameTreeRevokesMissingPageCandidates(string tree)
+    {
+        var index = Inspect(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", tree));
+        Assert.False(index.ByteStringsComplete);
+        Assert.Empty(index.MissingPageByteStrings);
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("present")]
+    [InlineData("missing")]
+    [InlineData("cancel-return")]
+    [InlineData("changed")]
+    [InlineData("io")]
+    [InlineData("limit")]
+    public void PageQualificationKeepsInventoryAndPropagatesTerminalFailures(string scenario)
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /Missing [99 0 R /Fit] >>"));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigNamedDestinationIndexReader(document.Structure.GetObject, (_, _) => true,
+            new(), cancellation.Token, _ =>
+            {
+                if (scenario == "cancel-return") cancellation.Cancel();
+                if (scenario == "changed") throw new PackageInputChangedException("named-page-fixture");
+                if (scenario == "io") throw new IOException("Page tree unavailable.");
+                if (scenario == "limit") throw new PdfInspectionLimitException("Page tree budget.");
+                return scenario == "unknown" ? null : scenario == "present";
+            });
+        if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else if (scenario == "cancel-return") Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else
+        {
+            var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+            Assert.True(index.NamesComplete);
+            Assert.Equal("Missing", Assert.Single(index.Names));
+            if (scenario == "missing") Assert.Equal("Missing", Assert.Single(index.MissingPageNames));
+            else Assert.Empty(index.MissingPageNames);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LaterPageQualificationFailureRevokesOnlySupplementaryFacts(bool limit)
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /A [98 0 R /Fit] /B [99 0 R /Fit] >>"));
+        using var document = PdfDocument.Open(stream);
+        var calls = 0;
+        var reader = new PdfPigNamedDestinationIndexReader(document.Structure.GetObject, (_, _) => true,
+            new(), CancellationToken.None, _ =>
+            {
+                if (++calls == 1) return false;
+                if (limit) throw new PdfInspectionLimitException("Later page qualification budget.");
+                throw new IOException("Later page qualification failure.");
+            });
+        var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        Assert.Equal(2, calls);
+        Assert.True(index.NamesComplete);
+        Assert.Equal(2, index.Names.Count);
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Theory]
     [InlineData(24)]
     [InlineData(25)]
     [InlineData(26)]
@@ -273,10 +386,12 @@ public sealed class PdfNamedDestinationIndexTests
     public void IndexCollectionsAreDefensivelyCopied()
     {
         var names = new[] { "Alpha" }; var strings = new[] { "41" };
-        var index = new PdfNamedDestinationIndex(true, names, true, strings);
+        var index = new PdfNamedDestinationIndex(true, names, true, strings, names, strings);
         names[0] = "Changed"; strings[0] = "42";
         Assert.Equal("Alpha", Assert.Single(index.Names)); Assert.Equal("41", Assert.Single(index.ByteStrings));
+        Assert.Equal("Alpha", Assert.Single(index.MissingPageNames)); Assert.Equal("41", Assert.Single(index.MissingPageByteStrings));
         Assert.Throws<NotSupportedException>(() => ((IList<string>)index.Names)[0] = "Changed");
+        Assert.Throws<NotSupportedException>(() => ((IList<string>)index.MissingPageNames)[0] = "Changed");
     }
 
     private static PdfNamedDestinationIndex Inspect(byte[] bytes)
