@@ -1,5 +1,7 @@
 # 2026-11-17 审阅后续执行账本
 
+**第360条：命名目的地标准视图缺页检查完成。** 接续 `c7db34e`，支持Fit/FitB、FitH/V/BH/BV、FitR及XYZ的精确直接参数语法，六种目标值封装仍须原始身份/路径、唯一键和完整页树资格；非法/间接参数、非有限数和不确定矩形继续未知。28项红测全败，最终同构建601/601（核心465、8组业务136）、8输入绑定、目录核对和限定自审通过。PdfPig-v109、PDF-validator-v95；5102/5202仍Partial，剩余80。目录canonical `d98085ce2dda16a77b7f2d79c47f60b333b83570181c0484bcc80ed5736de977`，inventory/sidecar单独核对。聚合 `.artifacts/local-check/pdf-named-views-helper-20261205/aggregate.json`，副本 `backups/pdf-named-views-20261205/evidence/`；已停止构建与临时产物仅回收。后续额外字典属性、内部导航、历史源、间接视图参数及原队列依赖继续留队。
+
 **第359条：内嵌目的地字典间接D数组缺页检查完成。** 接续 `d364d27`，先按所属原始对象精确路径证明唯一D与引用值，再独立校验一个Fit数组；额外链/字典、错误身份或缺资格不授权，预算、取消与输入变化边界保留。20项红测全败，最终同构建418/418（核心312、8组直接业务106）、9输入绑定、目录核对和限定自审通过。PdfPig-v108、PDF-validator-v95；5102/5202仍Partial，剩余80。目录canonical `d0fa01a42c6fe44ff28befae21806b99bfd283b604726f272ca87b17690760ed`，inventory/sidecar单独核对。聚合 `.artifacts/local-check/pdf-inline-d-array-helper-20261205/aggregate.json`，副本 `backups/pdf-inline-d-array-20261205/evidence/`；已停止构建和临时产物仅回收。后续仍有额外属性、其他视图、内部导航、历史源及原队列其他依赖。
 
 **第358条：内嵌目的地字典直接D数组缺页检查完成。** 接续 `4e0e8bd`，按所属原始对象及字典键/Names数组位置绑定内嵌片段，重读唯一D键，只接受直接Fit数组；同值不同位置、重复/转义重复D不能误授权。20项真实红测全败，最终同构建605/605（核心284、15组业务321）、9输入绑定、目录核对及主代理限定自审通过。PdfPig-v107、PDF-validator-v95；5102/5202仍Partial、剩余80。目录canonical `0a4a66dc8c689e588e7c0b17d5f8a5cb6643986d5becc4581fd8c0040483ffeb`，inventory/sidecar单独核对。聚合 `.artifacts/local-check/pdf-named-inline-helper-20261205/aggregate.json`，副本 `backups/pdf-named-inline-20261205/evidence/`；已停止构建及临时产物仅回收。后续仍有内嵌间接D、额外属性、其他视图及原队列其余依赖。

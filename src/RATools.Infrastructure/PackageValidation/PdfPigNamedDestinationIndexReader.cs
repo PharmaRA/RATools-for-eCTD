@@ -160,8 +160,7 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         // page-object reference within the document that owns the name index.
         if (containsQualifiedPage is not null && (value is IndirectReferenceToken ||
             value is DictionaryToken && qualifyInlineDictionary is not null ||
-            value is ArrayToken { Length: 2 } array && array.Data[0] is IndirectReferenceToken &&
-            array.Data[1] is NameToken { Data: "Fit" }))
+            QualifiedViewPage(value) is not null))
             pages.Add(new(key, value, owner, entryKey, arrayIndex));
     }
 
@@ -202,9 +201,8 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
                         value = indirectArray;
                     }
                 }
-                if (value is not ArrayToken { Length: 2 } array ||
-                    array.Data[0] is not IndirectReferenceToken target || array.Data[1] is not NameToken { Data: "Fit" }) continue;
-                var present = containsQualifiedPage(target.Data);
+                if (QualifiedViewPage(value) is not { } target) continue;
+                var present = containsQualifiedPage(target);
                 token.ThrowIfCancellationRequested();
                 if (present == false) missing.Add(page.Key);
             }
@@ -213,6 +211,31 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         // A failed supplementary value scan must not revoke the key inventory.
         return complete ? missing : [];
     }
+
+    private static IndirectReference? QualifiedViewPage(IToken? value)
+    {
+        // PDF Reference 1.7 Table 8.2: exact direct parameter grammar only.
+        // This qualifies a page reference, not feature conformance or rendering.
+        if (value is not ArrayToken array || array.Length < 2 ||
+            array.Data[0] is not IndirectReferenceToken page || array.Data[1] is not NameToken mode) return null;
+        var valid = mode.Data switch
+        {
+            "Fit" or "FitB" => array.Length == 2,
+            "FitH" or "FitV" or "FitBH" or "FitBV" => array.Length == 3 && Coordinate(array.Data[2]),
+            "FitR" => array.Length == 6 &&
+                array.Data[2] is NumericToken left && double.IsFinite(left.Double) &&
+                array.Data[3] is NumericToken bottom && double.IsFinite(bottom.Double) &&
+                array.Data[4] is NumericToken right && double.IsFinite(right.Double) &&
+                array.Data[5] is NumericToken top && double.IsFinite(top.Double) &&
+                right.Double > left.Double && top.Double > bottom.Double,
+            "XYZ" => array.Length == 5 && Coordinate(array.Data[2]) && Coordinate(array.Data[3]) &&
+                (array.Data[4] is NullToken || array.Data[4] is NumericToken zoom && double.IsFinite(zoom.Double) && zoom.Double >= 0),
+            _ => false
+        };
+        return valid ? page.Data : null;
+    }
+
+    private static bool Coordinate(IToken value) => value is NullToken || value is NumericToken number && double.IsFinite(number.Double);
 
     private IToken? Destination(IndirectReference reference)
     {

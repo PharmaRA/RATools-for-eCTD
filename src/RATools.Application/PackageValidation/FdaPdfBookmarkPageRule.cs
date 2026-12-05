@@ -194,7 +194,7 @@ internal static class FdaPdfBookmarkPageRule
         {
             var targetCapture = _input.Packages.Sequences[bookmark.Target.Split('/')[0]];
             _findings.Add(new(RuleId, CheckStatus.Fail, _rule!.Severity, RuleId,
-                "A qualified named remote bookmark resolves to a qualified Fit destination whose page reference is absent from the target's complete original page tree.",
+                "A qualified named remote bookmark resolves to a qualified standard-view destination whose page reference is absent from the target's complete original page tree.",
                 new(_input.Packages.Target.Manifest.SequenceNumber, bookmark.Source, FieldPath: bookmark.ObjectPath + "; named-destination-page",
                     Files: [new(_input.Packages.Target.SourceId, bookmark.Source), new(targetCapture.SourceId, bookmark.Target)]),
                 "A named destination referencing a page in the target document", bookmark.Target + "; named destination page absent",
@@ -222,7 +222,7 @@ internal static class FdaPdfBookmarkPageRule
             if (_rule is null) return null;
             if (_terminal is not null) return _terminal;
             return new(RuleId, _findings.Count > 0 ? CheckStatus.Fail : !interrupted && _current.Count == 0 ? CheckStatus.NotApplicable : CheckStatus.NotEvaluated,
-                "Qualified current GoToR page indexes are compared with complete independently capture-bound target page trees. Original-qualified named bookmarks are checked against complete target name-object or byte-string indexes, or qualified absence of both containers. A unique matching key can additionally fail when frozen direct-array or original-qualified standalone array, independent D-dictionary with direct/indirect Fit array, or exact-owner-path-qualified inline D-dictionary with direct or separately original-qualified indirect Fit array evidence proves its page reference absent from the complete original target page tree. Other destination values, incomplete indexes, unsupported key encodings, internal bookmarks, missing/unreadable targets, unselected history and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
+                "Qualified current GoToR page indexes are compared with complete independently capture-bound target page trees. Original-qualified named bookmarks are checked against complete target name-object or byte-string indexes, or qualified absence of both containers. A unique matching key can additionally fail when frozen direct-array or original-qualified standalone array, independent D-dictionary with direct/indirect standard-view array, or exact-owner-path-qualified inline D-dictionary with direct or separately original-qualified indirect standard-view array evidence proves its page reference absent from the complete original target page tree. Other destination values, incomplete indexes, unsupported key encodings, internal bookmarks, missing/unreadable targets, unselected history and historical source PDFs remain unqualified; no Pass is emitted.", _findings.ToArray());
         }
     }
     private static RuleCheckResult Unknown(string reason) => new(RuleId, CheckStatus.NotEvaluated, reason);

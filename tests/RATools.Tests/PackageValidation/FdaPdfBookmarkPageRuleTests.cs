@@ -17,6 +17,28 @@ public sealed class FdaPdfBookmarkPageRuleTests
     private const string RuleId = "FDA47-5102";
 
     [Theory]
+    [InlineData("FitB", false, false, false)]
+    [InlineData("FitH null", true, true, false)]
+    [InlineData("FitV -10", false, false, true)]
+    [InlineData("FitBH 20", true, true, true)]
+    [InlineData("FitBV null", false, true, false)]
+    [InlineData("FitR -10 -20 100 200", true, false, true)]
+    [InlineData("XYZ null 10 0", true, false, false)]
+    public async Task NamedStandardViewMissingPageFails(string view, bool byteString, bool targetFirst, bool history)
+    {
+        var array = "[99 0 R /" + view + "]";
+        var fixture = await Fixture(byteString ? "(Missing)" : "/Missing", "valid", targetFirst, history, separateAction: true,
+            targetCatalog: byteString ? "/Names 7 0 R" : "/Dests 7 0 R",
+            targetObjects: byteString ? ["<< /Dests 8 0 R >>", "<< /Names [(Missing) " + array + "] >>"] : ["<< /Missing " + array + " >>"]);
+        var result = await Run(fixture);
+        Assert.All(result.Documents, document => Assert.Null(document.Facts!.Basics.ParseError));
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        var finding = Assert.Single(check.Findings);
+        Assert.Contains("named-destination-page", finding.Location!.FieldPath, StringComparison.Ordinal);
+        Assert.Equal(2, finding.Location.Files!.Count);
+    }
+    [Theory]
     [InlineData(false, false, false)]
     [InlineData(false, true, false)]
     [InlineData(false, false, true)]
@@ -157,7 +179,7 @@ public sealed class FdaPdfBookmarkPageRuleTests
     [Theory]
     [InlineData("[3 0 R /Fit]", CheckStatus.NotEvaluated)]
     [InlineData("[3 1 R /Fit]", CheckStatus.Fail)]
-    [InlineData("[99 0 R /XYZ null null null]", CheckStatus.NotEvaluated)]
+    [InlineData("[99 0 R /XYZ null null -1]", CheckStatus.NotEvaluated)]
     [InlineData("<< /D [99 0 R /Fit] >>", CheckStatus.Fail)]
     [InlineData("[0 /Fit]", CheckStatus.NotEvaluated)]
     public async Task NamedPageKeepsUnsupportedValuesUnknown(string destination, CheckStatus expected)
@@ -205,7 +227,7 @@ public sealed class FdaPdfBookmarkPageRuleTests
     [InlineData("<< /D [3 0 R /Fit] /#44 [99 0 R /Fit] >>")]
     [InlineData("<< /D [99 0 R /Fit] /S /GoTo >>")]
     [InlineData("<< /D 10 0 R /D null >>")]
-    [InlineData("<< /D [99 0 R /XYZ null null null] >>")]
+    [InlineData("<< /D [99 0 R /XYZ null null -1] >>")]
     [InlineData("10 0 R")]
     public async Task NamedDictionaryUnqualifiedTargetRemainsUnknown(string dictionary)
     {
@@ -219,7 +241,7 @@ public sealed class FdaPdfBookmarkPageRuleTests
     [Theory]
     [InlineData("[3 0 R /Fit]")]
     [InlineData("[99 0 R /Fit null]")]
-    [InlineData("[99 0 R /XYZ null null null]")]
+    [InlineData("[99 0 R /XYZ null null -1]")]
     [InlineData("[0 /Fit]")]
     [InlineData("10 0 R")]
     [InlineData("<< /D 10 0 R /D null >>")]
@@ -261,7 +283,7 @@ public sealed class FdaPdfBookmarkPageRuleTests
 
     [Theory]
     [InlineData("<< /D 10 0 R >>", "[3 0 R /Fit]")]
-    [InlineData("<< /D 10 0 R >>", "[99 0 R /XYZ null null null]")]
+    [InlineData("<< /D 10 0 R >>", "[99 0 R /XYZ null null -1]")]
     [InlineData("<< /D 10 0 R >>", "11 0 R")]
     [InlineData("<< /D 10 0 R >>", "<< /D 11 0 R >>")]
     [InlineData("<< /D 10 0 R /D [3 0 R /Fit] >>", "[99 0 R /Fit]")]
@@ -308,7 +330,7 @@ public sealed class FdaPdfBookmarkPageRuleTests
     [InlineData("<< /D [99 0 R /Fit] /D [3 0 R /Fit] >>")]
     [InlineData("<< /D [3 0 R /Fit] /#44 [99 0 R /Fit] >>")]
     [InlineData("<< /D [99 0 R /Fit] /S /GoTo >>")]
-    [InlineData("<< /D [99 0 R /XYZ null null null] >>")]
+    [InlineData("<< /D [99 0 R /XYZ null null -1] >>")]
     [InlineData("<< /D 9 0 R /D null >>")]
     public async Task NamedInlineDictionaryUnqualifiedTargetRemainsUnknown(string dictionary)
     {
@@ -321,7 +343,7 @@ public sealed class FdaPdfBookmarkPageRuleTests
     }
     [Theory]
     [InlineData("<< /D 9 0 R >>", "[3 0 R /Fit]")]
-    [InlineData("<< /D 9 0 R >>", "[99 0 R /XYZ null null null]")]
+    [InlineData("<< /D 9 0 R >>", "[99 0 R /XYZ null null -1]")]
     [InlineData("<< /D 9 0 R >>", "10 0 R")]
     [InlineData("<< /D 9 0 R >>", "<< /D 10 0 R >>")]
     [InlineData("<< /D 9 0 R /D [3 0 R /Fit] >>", "[99 0 R /Fit]")]
@@ -336,6 +358,72 @@ public sealed class FdaPdfBookmarkPageRuleTests
         Assert.Equal(CheckStatus.NotEvaluated, check.Status);
         Assert.Empty(check.Findings);
     }
+    [Theory]
+    [InlineData(0, "FitB", false, false)]
+    [InlineData(1, "FitH null", true, false)]
+    [InlineData(2, "FitV -10", false, true)]
+    [InlineData(3, "FitR 0 0 100 100", true, true)]
+    [InlineData(4, "FitBH null", false, false)]
+    [InlineData(5, "XYZ null null 1.25", true, false)]
+    public async Task NamedStandardViewAcrossWrappersFails(int wrapper, string view, bool targetFirst, bool history)
+    {
+        var array = "[99 0 R /" + view + "]";
+        var value = wrapper switch { 0 => array, 1 or 2 or 3 => "9 0 R", 4 => "<< /D " + array + " >>", _ => "<< /D 9 0 R >>" };
+        var objects = new List<string> { "<< /Dests 8 0 R >>", "<< /Names [(Missing) " + value + "] >>" };
+        if (wrapper is 1 or 5) objects.Add(array);
+        if (wrapper == 2) objects.Add("<< /D " + array + " >>");
+        if (wrapper == 3) { objects.Add("<< /D 10 0 R >>"); objects.Add(array); }
+        var fixture = await Fixture("(Missing)", "valid", targetFirst, history, separateAction: true,
+            targetCatalog: "/Names 7 0 R", targetObjects: objects.ToArray());
+        var result = await Run(fixture);
+        Assert.All(result.Documents, item => Assert.Null(item.Facts!.Basics.ParseError));
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, item => item.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("[3 0 R /XYZ null null 0]")]
+    [InlineData("[99 0 R /FitB null]")]
+    [InlineData("[99 0 R /FitH (0)]")]
+    [InlineData("[99 0 R /FitR null 0 100 100]")]
+    [InlineData("[99 0 R /FitR 100 0 0 100]")]
+    [InlineData("[99 0 R /XYZ null null -1]")]
+    [InlineData("[99 0 R /XYZ null null (1)]")]
+    public async Task NamedStandardViewUnqualifiedTargetRemainsUnknown(string array)
+    {
+        var fixture = await Fixture("(Missing)", "valid", separateAction: true,
+            targetCatalog: "/Names 7 0 R", targetObjects: ["<< /Dests 8 0 R >>", "<< /Names [(Missing) << /D 9 0 R >>] >>", array]);
+        var result = await Run(fixture);
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status);
+        Assert.Empty(check.Findings);
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NamedStandardViewRetainsAllowanceCancellationAndPartialReport(bool targetFirst)
+    {
+        var fixture = await Fixture("(Missing)", "valid", targetFirst, separateAction: true,
+            targetCatalog: "/Names 7 0 R", targetObjects: ["<< /Dests 8 0 R >>", "<< /Names [(Missing) << /D 9 0 R >>] >>", "[99 0 R /XYZ null null 0]"]);
+        var documents = (await Run(fixture)).Documents.OrderBy(item => item.LogicalPath, StringComparer.Ordinal).ToArray();
+        foreach (var allowance in new[] { 0, 1 })
+        {
+            var inspection = new FdaPdfBookmarkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            foreach (var document in documents) inspection.Observe(document, allowance - inspection.FindingCount);
+            Assert.Equal(allowance == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, inspection.Finish(true)!.Status);
+            Assert.Equal(allowance, inspection.FindingCount);
+        }
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfBookmarkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => { foreach (var document in documents) cancelled.Observe(document, 1); });
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        var result = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

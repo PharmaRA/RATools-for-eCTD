@@ -9,10 +9,163 @@ namespace RATools.Tests.PackageValidation;
 
 public sealed class PdfNamedDestinationIndexTests
 {
+    public static IEnumerable<object[]> NamedViewCases()
+    {
+        string[] views = ["Fit", "FitB", "FitH null", "FitV -10", "FitBH 20", "FitBV null", "FitR -10 -20 100 200", "XYZ null 10 0"];
+        foreach (var view in views)
+            for (var wrapper = 0; wrapper < 6; wrapper++)
+                foreach (var byteString in new[] { false, true }) yield return [view, wrapper, byteString];
+    }
+
+    [Theory]
+    [MemberData(nameof(NamedViewCases))]
+    public void NamedViewAllWrappersRetainExactMissingPageEvidence(string view, int wrapper, bool byteString)
+    {
+        foreach (var page in new[] { "3 0 R", "99 0 R", "3 1 R" })
+        {
+            var index = Inspect(BuildNamedView("[" + page + " /" + view + "]", wrapper, byteString));
+            Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+            var missing = byteString ? index.MissingPageByteStrings : index.MissingPageNames;
+            if (page == "3 0 R") Assert.Empty(missing);
+            else Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(missing));
+        }
+    }
+
+    [Theory]
+    [InlineData("FitB null")]
+    [InlineData("FitH")]
+    [InlineData("FitH null null")]
+    [InlineData("FitV (0)")]
+    [InlineData("FitBH false")]
+    [InlineData("FitBV 9 0 R")]
+    [InlineData("FitR 0 0 100")]
+    [InlineData("FitR 0 0 100 100 0")]
+    [InlineData("FitR null 0 100 100")]
+    [InlineData("FitR 0 null 100 100")]
+    [InlineData("FitR 0 0 null 100")]
+    [InlineData("FitR 0 0 100 null")]
+    [InlineData("FitR 0 0 0 100")]
+    [InlineData("FitR 0 0 100 0")]
+    [InlineData("FitR 100 0 0 100")]
+    [InlineData("FitR 0 100 100 0")]
+    [InlineData("FitR (0) 0 100 100")]
+    [InlineData("XYZ null null")]
+    [InlineData("XYZ null null null null")]
+    [InlineData("XYZ (0) null 1")]
+    [InlineData("XYZ null false 1")]
+    [InlineData("XYZ null null -1")]
+    [InlineData("XYZ null null (1)")]
+    [InlineData("XYZ null null 9 0 R")]
+    [InlineData("Unknown")]
+    public void NamedViewInvalidParametersStayUnknownInAllWrappers(string view)
+    {
+        for (var wrapper = 0; wrapper < 6; wrapper++)
+        {
+            var index = Inspect(BuildNamedView("[99 0 R /" + view + "]", wrapper, true));
+            Assert.True(index.ByteStringsComplete);
+            Assert.Equal("4D697373696E67", Assert.Single(index.ByteStrings));
+            Assert.Empty(index.MissingPageByteStrings);
+        }
+    }
+
+    [Theory]
+    [InlineData("XYZ null null null")]
+    [InlineData("XYZ -10.5 null 0")]
+    [InlineData("XYZ null -20.5 1.25")]
+    [InlineData("FitH -25.5")]
+    [InlineData("FitV null")]
+    [InlineData("FitBH null")]
+    [InlineData("FitBV 20.5")]
+    [InlineData("FitR -1.5 -2.5 3.5 4.5")]
+    public void NamedViewAcceptsQualifiedNullAndFiniteParameterBoundaries(string view)
+    {
+        var index = Inspect(BuildNamedView("[99 0 R /" + view + "]", 5, true));
+        Assert.Equal("4D697373696E67", Assert.Single(index.MissingPageByteStrings));
+    }
+
+    [Theory]
+    [InlineData("FitH", 2, double.NaN)]
+    [InlineData("FitBH", 2, double.PositiveInfinity)]
+    [InlineData("FitBV", 2, double.NegativeInfinity)]
+    [InlineData("FitR", 2, double.NegativeInfinity)]
+    [InlineData("FitR", 3, double.NaN)]
+    [InlineData("FitR", 4, double.PositiveInfinity)]
+    [InlineData("FitR", 5, double.PositiveInfinity)]
+    [InlineData("XYZ", 2, double.NaN)]
+    [InlineData("XYZ", 3, double.PositiveInfinity)]
+    [InlineData("XYZ", 4, double.PositiveInfinity)]
+    public void NamedViewNonfiniteFactsCannotAuthorizeMissingPage(string mode, int position, double number)
+    {
+        using var stream = new MemoryStream(BuildNamedView("[99 0 R /Fit]", 1, false));
+        using var document = PdfDocument.Open(stream);
+        IToken[] values = mode switch
+        {
+            "FitR" => [new IndirectReferenceToken(new(99, 0)), NameToken.Create(mode), new NumericToken(0), new NumericToken(0), new NumericToken(100), new NumericToken(100)],
+            "XYZ" => [new IndirectReferenceToken(new(99, 0)), NameToken.Create(mode), NullToken.Instance, NullToken.Instance, NullToken.Instance],
+            _ => [new IndirectReferenceToken(new(99, 0)), NameToken.Create(mode), NullToken.Instance]
+        };
+        values[position] = new NumericToken(number);
+        var pageChecks = 0;
+        var reader = new PdfPigNamedDestinationIndexReader(reference =>
+        {
+            var source = document.Structure.GetObject(reference);
+            return reference.ObjectNumber == 8 ? new ObjectToken(source.Position, reference, new ArrayToken(values)) : source;
+        }, (_, _) => true, new(), CancellationToken.None, _ => { pageChecks++; return false; }, (_, _) => true);
+        var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        Assert.True(index.NamesComplete);
+        Assert.Empty(index.MissingPageNames);
+        Assert.Equal(0, pageChecks);
+    }
+
+    private static byte[] BuildNamedView(string array, int wrapper, bool byteString)
+    {
+        var valueObject = byteString ? 9 : 8;
+        var extra = new List<string>();
+        var value = wrapper switch
+        {
+            0 => array,
+            1 or 2 or 3 => valueObject + " 0 R",
+            4 => "<< /D " + array + " >>",
+            5 => "<< /D " + valueObject + " 0 R >>",
+            _ => throw new ArgumentOutOfRangeException(nameof(wrapper))
+        };
+        if (byteString) { extra.Add("<< /Dests 8 0 R >>"); extra.Add("<< /Names [(Missing) " + value + "] >>"); }
+        else extra.Add("<< /Missing " + value + " >>");
+        if (wrapper is 1 or 5) extra.Add(array);
+        if (wrapper == 2) extra.Add("<< /D " + array + " >>");
+        if (wrapper == 3) { extra.Add("<< /D " + (valueObject + 1) + " 0 R >>"); extra.Add(array); }
+        return Build(byteString ? "/Names 7 0 R" : "/Dests 7 0 R", extra.ToArray());
+    }
+
+    [Theory]
+    [InlineData("FitB", false)]
+    [InlineData("FitB", true)]
+    [InlineData("FitH null", false)]
+    [InlineData("FitH null", true)]
+    [InlineData("FitV -10", false)]
+    [InlineData("FitV -10", true)]
+    [InlineData("FitBH 20", false)]
+    [InlineData("FitBH 20", true)]
+    [InlineData("FitBV null", false)]
+    [InlineData("FitBV null", true)]
+    [InlineData("FitR -10 -20 100 200", false)]
+    [InlineData("FitR -10 -20 100 200", true)]
+    [InlineData("XYZ null 10 0", false)]
+    [InlineData("XYZ null 10 0", true)]
+    public void NamedStandardViewRetainsMissingPage(string view, bool byteString)
+    {
+        var array = "[99 0 R /" + view + "]";
+        var index = Inspect(byteString
+            ? Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(Missing) " + array + "] >>")
+            : Build("/Dests 7 0 R", "<< /Missing " + array + " >>"));
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
     [Theory]
     [InlineData("[3 0 R /Fit]")]
     [InlineData("[99 0 R /Fit null]")]
-    [InlineData("[99 0 R /XYZ null null null]")]
+    [InlineData("[99 0 R /XYZ null null -1]")]
     [InlineData("[0 /Fit]")]
     [InlineData("10 0 R")]
     [InlineData("9 0 R")]
@@ -136,7 +289,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("<< /D [3 0 R /Fit] /D [99 0 R /Fit] >>")]
     [InlineData("<< /D [99 0 R /Fit] /#44 [99 0 R /Fit] >>")]
     [InlineData("<< /D [99 0 R /Fit] /S /GoTo >>")]
-    [InlineData("<< /D [99 0 R /XYZ null null null] >>")]
+    [InlineData("<< /D [99 0 R /XYZ null null -1] >>")]
     [InlineData("<< /D [99 0 R /Fit null] >>")]
     [InlineData("<< /D 9 0 R /D null >>")]
     [InlineData("<< /D << /D [99 0 R /Fit] >> >>")]
@@ -261,7 +414,7 @@ public sealed class PdfNamedDestinationIndexTests
     [Theory]
     [InlineData("[3 0 R /Fit]")]
     [InlineData("[99 0 R /Fit null]")]
-    [InlineData("[99 0 R /XYZ null null null]")]
+    [InlineData("[99 0 R /XYZ null null -1]")]
     [InlineData("[0 /Fit]")]
     [InlineData("10 0 R")]
     [InlineData("9 0 R")]
@@ -426,7 +579,7 @@ public sealed class PdfNamedDestinationIndexTests
     [Theory]
     [InlineData("[3 0 R /Fit]")]
     [InlineData("[99 0 R /Fit null]")]
-    [InlineData("[99 0 R /XYZ null null null]")]
+    [InlineData("[99 0 R /XYZ null null -1]")]
     [InlineData("[0 /Fit]")]
     [InlineData("9 0 R")]
     [InlineData("8 0 R")]
@@ -562,7 +715,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("<< /D (Missing) >>")]
     [InlineData("<< /D [0 /Fit] >>")]
     [InlineData("<< /D [99 0 R /Fit null] >>")]
-    [InlineData("<< /D [99 0 R /XYZ null null null] >>")]
+    [InlineData("<< /D [99 0 R /XYZ null null -1] >>")]
     [InlineData("<< /D 9 0 R /D null >>")]
     [InlineData("<< /D << /D [99 0 R /Fit] >> >>")]
     [InlineData("<< >>")]
@@ -694,13 +847,13 @@ public sealed class PdfNamedDestinationIndexTests
     [Theory]
     [InlineData("[3 0 R /Fit]")]
     [InlineData("[0 /Fit]")]
-    [InlineData("[99 0 R /XYZ null null null]")]
+    [InlineData("[99 0 R /XYZ null null -1]")]
     [InlineData("[99 0 R /Fit null]")]
-    [InlineData("<< /D [99 0 R /XYZ null null null] >>")]
+    [InlineData("<< /D [99 0 R /XYZ null null -1] >>")]
     [InlineData("8 0 R")]
     public void OtherNamedValuesDoNotAssertMissingPage(string destination)
     {
-        var index = Inspect(Build("/Dests 7 0 R", "<< /Target " + destination + " >>", "[99 0 R /XYZ null null null]"));
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Target " + destination + " >>", "[99 0 R /XYZ null null -1]"));
         Assert.True(index.NamesComplete);
         Assert.Equal("Target", Assert.Single(index.Names));
         Assert.Empty(index.MissingPageNames);
