@@ -7,7 +7,8 @@ namespace RATools.Infrastructure.PackageValidation;
 
 internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, ObjectToken?> readObject,
     Func<IndirectReference, DictionaryToken, bool> qualifyDictionary, PackageReadLimits limits, CancellationToken token,
-    Func<IndirectReference, bool?>? containsQualifiedPage = null)
+    Func<IndirectReference, bool?>? containsQualifiedPage = null,
+    Func<IndirectReference, ArrayToken, bool>? qualifyArray = null)
 {
     private int _work = limits.MaxPdfObjects;
     private int _keys;
@@ -169,14 +170,13 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
             foreach (var page in pages)
             {
                 Tick();
-                var value = page.Value;
+                IToken? value = page.Value;
                 // PDF Reference p. 584 also permits a destination dictionary.
-                // Only one original-qualified indirect dictionary with a single
-                // direct D array is supported here; no chains or nested values.
+                // Resolve exactly one original-qualified dictionary or array;
+                // dictionary D remains direct, and reference chains stay unknown.
                 if (value is IndirectReferenceToken reference)
                 {
-                    if (Dictionary(reference.Data) is not { Data.Count: 1 } dictionary ||
-                        !dictionary.TryGet(NameToken.Create("D"), out value)) continue;
+                    value = Destination(reference.Data);
                 }
                 if (value is not ArrayToken { Length: 2 } array ||
                     array.Data[0] is not IndirectReferenceToken target || array.Data[1] is not NameToken { Data: "Fit" }) continue;
@@ -188,6 +188,29 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         });
         // A failed supplementary value scan must not revoke the key inventory.
         return complete ? missing : [];
+    }
+
+    private IToken? Destination(IndirectReference reference)
+    {
+        Tick();
+        var source = readObject(reference);
+        token.ThrowIfCancellationRequested();
+        if (source?.Number != reference) return null;
+        if (source.Data is DictionaryToken { Data.Count: 1 } dictionary)
+        {
+            Tick();
+            var qualified = qualifyDictionary(reference, dictionary);
+            token.ThrowIfCancellationRequested();
+            return qualified && dictionary.TryGet(NameToken.Create("D"), out var value) ? value : null;
+        }
+        if (source.Data is ArrayToken array && qualifyArray is not null)
+        {
+            Tick();
+            var qualified = qualifyArray(reference, array);
+            token.ThrowIfCancellationRequested();
+            return qualified ? array : null;
+        }
+        return null;
     }
 
     private DictionaryToken? Dictionary(IndirectReference reference)

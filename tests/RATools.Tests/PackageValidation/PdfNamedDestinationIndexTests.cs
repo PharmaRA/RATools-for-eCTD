@@ -10,6 +10,124 @@ namespace RATools.Tests.PackageValidation;
 public sealed class PdfNamedDestinationIndexTests
 {
     [Theory]
+    [InlineData("8 0 obj\n[99 0 R /Fit]\nendobj\n", true)]
+    [InlineData("8 0 obj\n[99 0 R /Fit]\nendobj%comment", true)]
+    [InlineData("8 0 obj\n[99 0 R /Fit]\nendobj", false)]
+    [InlineData("8 0 obj\n[99 0 R /Fit]\nendobjX\n", false)]
+    [InlineData("8 0 obj\n[99 0 R /Fit]\nnull endobj\n", false)]
+    [InlineData("8 0 obj\n[99 0 R /Fit]\nstream\n", false)]
+    [InlineData("8 0 obj\n[3 0 R /Fit]\nendobj\n", false)]
+    [InlineData("8 0 obj\n[99 1 R /Fit]\nendobj\n", false)]
+    [InlineData("8 0 obj\n[99 0 R /Fit null]\nendobj\n", false)]
+    [InlineData("8 1 obj\n[99 0 R /Fit]\nendobj\n", false)]
+    [InlineData("9 0 obj\n[99 0 R /Fit]\nendobj\n", false)]
+    [InlineData(" 8 0 obj\n[99 0 R /Fit]\nendobj\n", false)]
+    public void NamedArrayOriginalBytesMustBindCompleteObject(string raw, bool expected)
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(raw));
+        var array = new ArrayToken([new IndirectReferenceToken(new(99, 0)), NameToken.Create("Fit")]);
+        var source = new ObjectToken(XrefLocation.File(0), new(8, 0), array);
+        stream.Position = 1;
+        var original = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.Equal(expected, original.CheckArray(new(8, 0), source, array));
+        Assert.Equal(1, stream.Position);
+    }
+
+    [Theory]
+    [InlineData("source-id")]
+    [InlineData("source-data")]
+    [InlineData("offset")]
+    [InlineData("window")]
+    [InlineData("bytes")]
+    [InlineData("cancel")]
+    [InlineData("changed")]
+    public void NamedArrayOriginalQualificationKeepsIdentityBudgetsAndTerminalFailures(string scenario)
+    {
+        var raw = "8 0 obj\n" + (scenario == "window" ? new string(' ', 4096) : "") + "[99 0 R /Fit]\nendobj\n";
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(raw));
+        using var cancellation = new CancellationTokenSource();
+        var array = new ArrayToken([new IndirectReferenceToken(new(99, 0)), NameToken.Create("Fit")]);
+        var source = new ObjectToken(XrefLocation.File(scenario == "offset" ? 1 : 0), new(scenario == "source-id" ? 9 : 8, 0),
+            scenario == "source-data" ? NullToken.Instance : array);
+        var limits = scenario == "bytes" ? new PackageReadLimits { MaxFileBytes = 10 } : new();
+        stream.Position = 2;
+        var original = new PdfPigNullActivationReader(stream, limits, () =>
+        {
+            if (scenario == "cancel") { cancellation.Cancel(); cancellation.Token.ThrowIfCancellationRequested(); }
+            if (scenario == "changed") throw new PackageInputChangedException("array-original-fixture");
+        }, cancellation.Token);
+        if (scenario == "cancel") Assert.ThrowsAny<OperationCanceledException>(() => original.CheckArray(new(8, 0), source, array));
+        else if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => original.CheckArray(new(8, 0), source, array));
+        else Assert.False(original.CheckArray(new(8, 0), source, array));
+        Assert.Equal(2, stream.Position);
+    }
+
+    [Theory]
+    [InlineData("[3 0 R /Fit]")]
+    [InlineData("[99 0 R /Fit null]")]
+    [InlineData("[99 0 R /XYZ null null null]")]
+    [InlineData("[0 /Fit]")]
+    [InlineData("9 0 R")]
+    [InlineData("8 0 R")]
+    [InlineData("<< /D 9 0 R >>")]
+    public void NamedArrayUnsupportedShapesRemainUnknown(string value)
+    {
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", value, "[99 0 R /Fit]"));
+        Assert.True(index.NamesComplete);
+        Assert.Equal("Missing", Assert.Single(index.Names));
+        Assert.Empty(index.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("cancel-false")]
+    [InlineData("changed")]
+    [InlineData("io")]
+    [InlineData("limit")]
+    [InlineData("none")]
+    public void NamedArrayCallbackFailurePreservesInventoryAndTerminalFailures(string scenario)
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /A [98 0 R /Fit] /B 8 0 R >>", "[99 0 R /Fit]"));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reader = new PdfPigNamedDestinationIndexReader(document.Structure.GetObject, (_, _) => true,
+            new(), cancellation.Token, _ => false, scenario == "none" ? null : (_, _) =>
+            {
+                if (scenario == "cancel-false") cancellation.Cancel();
+                if (scenario == "changed") throw new PackageInputChangedException("array-callback-fixture");
+                if (scenario == "io") throw new IOException("Original array unavailable.");
+                if (scenario == "limit") throw new PdfInspectionLimitException("Original array budget.");
+                return false;
+            });
+        if (scenario == "cancel-false") Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else
+        {
+            var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+            Assert.True(index.NamesComplete);
+            Assert.Equal(2, index.Names.Count);
+            if (scenario is "io" or "limit") Assert.Empty(index.MissingPageNames);
+            else Assert.Equal("A", Assert.Single(index.MissingPageNames));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "99 0 R")]
+    [InlineData(true, "99 0 R")]
+    [InlineData(false, "3 1 R")]
+    [InlineData(true, "3 1 R")]
+    public void NamedIndirectArrayFitRetainsMissingPage(bool byteString, string page)
+    {
+        var bytes = byteString
+            ? Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(Missing) 9 0 R] >>", "[" + page + " /Fit]")
+            : Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", "[" + page + " /Fit]");
+        var index = Inspect(bytes);
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing",
+            Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
+    [Theory]
     [InlineData(false, "99 0 R")]
     [InlineData(true, "99 0 R")]
     [InlineData(false, "3 1 R")]
@@ -41,7 +159,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("<< >>")]
     [InlineData("9 0 R")]
     [InlineData("8 0 R")]
-    [InlineData("[99 0 R /Fit]")]
+    [InlineData("[3 0 R /Fit]")]
     public void NamedDictionaryUnqualifiedValuesPreserveKeysWithoutMissingPages(string destination)
     {
         var index = Inspect(Build("/Dests 7 0 R", "<< /Missing 8 0 R >>", destination, "[99 0 R /Fit]"));
@@ -173,7 +291,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("8 0 R")]
     public void OtherNamedValuesDoNotAssertMissingPage(string destination)
     {
-        var index = Inspect(Build("/Dests 7 0 R", "<< /Target " + destination + " >>", "[99 0 R /Fit]"));
+        var index = Inspect(Build("/Dests 7 0 R", "<< /Target " + destination + " >>", "[99 0 R /XYZ null null null]"));
         Assert.True(index.NamesComplete);
         Assert.Equal("Target", Assert.Single(index.Names));
         Assert.Empty(index.MissingPageNames);

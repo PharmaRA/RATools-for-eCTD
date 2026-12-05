@@ -22,10 +22,14 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
         => source?.Data is StreamToken actual && actual.StreamDictionary.Equals(expected.StreamDictionary) &&
             actual.Data.Span.SequenceEqual(expected.Data.Span) && Check(reference, source, false, true);
 
-    private bool Check(IndirectReference reference, ObjectToken? source, bool requireNullActivation, bool streamObject = false)
+    internal bool CheckArray(IndirectReference reference, ObjectToken? source, ArrayToken expected)
+        => source?.Data is ArrayToken array && array.Equals(expected) && Check(reference, source, false, expectedArray: expected);
+
+    private bool Check(IndirectReference reference, ObjectToken? source, bool requireNullActivation, bool streamObject = false,
+        ArrayToken? expectedArray = null)
     {
         var dictionary = streamObject ? (source?.Data as StreamToken)?.StreamDictionary : source?.Data as DictionaryToken;
-        if (source is null || source.Number != reference || dictionary is null ||
+        if (source is null || source.Number != reference || dictionary is null && expectedArray is null ||
             source.Position.Type != XrefEntryType.File || !stream.CanSeek) return false;
         var offset = source.Position.Value1;
         if (offset < 0 || offset >= stream.Length) return false;
@@ -40,7 +44,8 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
             var bytes = new byte[size];
             if (stream.ReadAtLeast(bytes, size, throwOnEndOfStream: false) != size) return false;
             token.ThrowIfCancellationRequested();
-            return Inspect(bytes, reference, dictionary, requireNullActivation, streamObject);
+            return expectedArray is not null ? InspectArray(bytes, reference, expectedArray) :
+                Inspect(bytes, reference, dictionary!, requireNullActivation, streamObject);
         }
         catch (Exception ex) when (ex is OperationCanceledException or PackageInputChangedException)
         {
@@ -52,6 +57,21 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
             try { stream.Position = saved; }
             catch (Exception) when (terminalFailure) { }
         }
+    }
+
+    private bool InspectArray(byte[] bytes, IndirectReference reference, ArrayToken expected)
+    {
+        var scanner = Scanner(bytes);
+        if (!Integer(Next(scanner), reference.ObjectNumber) || scanner.CurrentTokenStart != 0 ||
+            !Integer(Next(scanner), reference.Generation) || Next(scanner) is not OperatorToken { Data: "obj" } ||
+            Next(scanner) is not ArrayToken array || !array.Equals(expected)) return false;
+        var start = scanner.CurrentTokenStart;
+        var end = scanner.CurrentPosition;
+        if (start < 0 || end <= start || end > bytes.Length || bytes[(int)start] != '[' || bytes[(int)end - 1] != ']' ||
+            Next(scanner) is not OperatorToken { Data: "endobj" }) return false;
+        var delimiter = scanner.CurrentTokenStart + 6;
+        return delimiter < bytes.Length && bytes.AsSpan((int)scanner.CurrentTokenStart, 6).SequenceEqual("endobj"u8) &&
+            bytes[(int)delimiter] is 0 or 9 or 10 or 12 or 13 or 32 or (byte)'%';
     }
 
     private bool Inspect(byte[] bytes, IndirectReference reference, DictionaryToken dictionary, bool requireNullActivation, bool streamObject)
