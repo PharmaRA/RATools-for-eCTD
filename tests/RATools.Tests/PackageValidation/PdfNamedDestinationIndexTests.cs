@@ -9,6 +9,121 @@ namespace RATools.Tests.PackageValidation;
 
 public sealed class PdfNamedDestinationIndexTests
 {
+    public static IEnumerable<object[]> SNullDestinationCases()
+    {
+        foreach (var inline in new[] { false, true })
+            foreach (var byteString in new[] { false, true })
+                foreach (var indirectD in new[] { false, true })
+                    foreach (var indirectS in new[] { false, true }) yield return [inline, byteString, indirectD, indirectS];
+    }
+
+    [Theory]
+    [MemberData(nameof(SNullDestinationCases))]
+    public void NamedSNullAllFormsKeepExactPageEvidence(bool inline, bool byteString, bool indirectD, bool indirectS)
+    {
+        var firstObject = (byteString ? 9 : 8) + (inline ? 0 : 1);
+        var nullNumber = firstObject + (indirectD ? 1 : 0);
+        foreach (var optionals in new[] { "", "/Type null /Next null", "/Type " + nullNumber + " 0 R /Next " + nullNumber + " 0 R" })
+            foreach (var page in new[] { "3 0 R", "99 0 R", "3 1 R" })
+            {
+                var array = "[" + page + " /XYZ null null 0]";
+                var dictionary = "<< /#53 " + (indirectS ? nullNumber + " 0 R" : "null") +
+                    " /D " + (indirectD ? firstObject + " 0 R" : array) + " " + optionals + " >>";
+                var index = Inspect(BuildGoToDictionary(dictionary, inline, byteString, indirectD ? [array, "null"] : ["null"]));
+                Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+                var missing = byteString ? index.MissingPageByteStrings : index.MissingPageNames;
+                if (page == "3 0 R") Assert.Empty(missing);
+                else Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(missing));
+            }
+    }
+
+    [Theory]
+    [InlineData("/S null /Type /Action")]
+    [InlineData("/S 11 0 R /Type /Action")]
+    [InlineData("/S null /S null")]
+    [InlineData("/S /URI /S null")]
+    [InlineData("/S null /#53 null")]
+    [InlineData("/S 11 0 R /S null")]
+    [InlineData("/S 11 1 R")]
+    [InlineData("/S 99 0 R")]
+    [InlineData("/S false")]
+    [InlineData("/S (null)")]
+    [InlineData("/S null /Next []")]
+    [InlineData("/S null /Custom null")]
+    public void NamedSNullInconsistentIdentityAndOriginalKeysStayUnknown(string fields)
+    {
+        foreach (var inline in new[] { false, true })
+            foreach (var byteString in new[] { false, true })
+            {
+                var index = Inspect(BuildGoToDictionary("<< /D [99 0 R /Fit] " + fields + " >>", inline, byteString, "null", "null", "null", "null"));
+                Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+                Assert.Empty(byteString ? index.MissingPageByteStrings : index.MissingPageNames);
+            }
+    }
+
+    [Theory]
+    [InlineData("/GoTo")]
+    [InlineData("/Action")]
+    [InlineData("false")]
+    [InlineData("[]")]
+    [InlineData("10 0 R")]
+    [InlineData("9 0 R")]
+    public void NamedSNullDoesNotTreatIndirectActionNameOrChainAsOmission(string value)
+    {
+        var index = Inspect(BuildGoToDictionary("<< /D [99 0 R /Fit] /S 9 0 R >>", true, true, value, "null"));
+        Assert.True(index.ByteStringsComplete);
+        Assert.Empty(index.MissingPageByteStrings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NamedSNullUsesExactOriginalLocation(bool duplicateFirst)
+    {
+        const string valid = "<< /D [99 0 R /Fit] /S null >>";
+        const string duplicate = "<< /D [99 0 R /Fit] /S null /#53 null >>";
+        var first = duplicateFirst ? duplicate : valid;
+        var second = duplicateFirst ? valid : duplicate;
+        var names = Inspect(Build("/Dests 7 0 R", "<< /A " + first + " /B " + second + " >>"));
+        Assert.True(names.NamesComplete);
+        Assert.Equal(duplicateFirst ? "B" : "A", Assert.Single(names.MissingPageNames));
+        var strings = Inspect(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(A) " + first + " (B) " + second + "] >>"));
+        Assert.True(strings.ByteStringsComplete);
+        Assert.Equal(duplicateFirst ? "42" : "41", Assert.Single(strings.MissingPageByteStrings));
+    }
+
+    [Fact]
+    public void NamedSNullIndirectQualificationConsumesWork()
+    {
+        using var stream = new MemoryStream(BuildGoToDictionary("<< /D [99 0 R /Fit] /S 9 0 R >>", false, false, "null"));
+        using var document = PdfDocument.Open(stream);
+        PdfNamedDestinationIndex Read(int work) => new PdfPigNamedDestinationIndexReader(document.Structure.GetObject,
+            (_, _) => true, new() { MaxPdfObjects = work }, CancellationToken.None, _ => false, qualifyNullObject: _ => true)
+            .Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        var sufficient = Enumerable.Range(1, 128).First(work => Read(work).MissingPageNames.Count == 1);
+        var limited = Read(sufficient - 1);
+        Assert.True(limited.NamesComplete);
+        Assert.Empty(limited.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void NamedSNullRetainsMissingPage(bool inline, bool byteString, bool indirectS)
+    {
+        var number = (byteString ? 9 : 8) + (inline ? 0 : 1);
+        var dictionary = "<< /D [99 0 R /Fit] /S " + (indirectS ? number + " 0 R" : "null") + " >>";
+        var index = Inspect(BuildGoToDictionary(dictionary, inline, byteString, indirectS ? ["null"] : []));
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
     [Theory]
     [InlineData("8 0 obj\nnull\nendobj\n", true)]
     [InlineData("8 0 obj\n%comment\nnull %value\nendobj%end", true)]
@@ -110,13 +225,64 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("/Type /Other /Ty#70e 9 0 R")]
     [InlineData("/Next << /S /GoTo /D [3 0 R /Fit] >> /Next 9 0 R")]
     [InlineData("/Next 9 0 R /Ne#78t 9 0 R")]
-    [InlineData("/S 9 0 R")]
+    [InlineData("/S 9 1 R")]
     [InlineData("/Custom 9 0 R")]
     public void OptionalIndirectNullDoesNotHideDuplicateOrUnsupportedFields(string fields)
     {
         var index = Inspect(BuildGoToDictionary("<< /D [99 0 R /Fit] " + fields + " >>", true, true, "null"));
         Assert.True(index.ByteStringsComplete);
         Assert.Empty(index.MissingPageByteStrings);
+    }
+
+    [Theory]
+    [InlineData("dictionary-false")]
+    [InlineData("no-null-qualifier")]
+    [InlineData("wrong-number")]
+    [InlineData("wrong-generation")]
+    [InlineData("missing")]
+    [InlineData("read-cancel")]
+    [InlineData("qualification-cancel")]
+    [InlineData("changed")]
+    [InlineData("io")]
+    [InlineData("limit")]
+    [InlineData("qualification-false")]
+    public void NamedSNullCallbacksPreserveKeysAndTerminalFailures(string scenario)
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /A [98 0 R /Fit] /B 8 0 R >>",
+            "<< /D [99 0 R /Fit] /S 9 0 R >>", "null"));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reads = 0; var qualifications = 0;
+        var reader = new PdfPigNamedDestinationIndexReader(reference =>
+        {
+            var source = document.Structure.GetObject(reference);
+            if (reference.ObjectNumber != 9) return source;
+            reads++;
+            if (scenario == "read-cancel") cancellation.Cancel();
+            if (scenario == "changed") throw new PackageInputChangedException("null-object-changed");
+            if (scenario == "io") throw new IOException("null-object-unavailable");
+            if (scenario == "missing") return null;
+            return scenario is "wrong-number" or "wrong-generation"
+                ? new ObjectToken(source.Position, new(scenario == "wrong-number" ? 99 : 9, scenario == "wrong-generation" ? 1 : 0), source.Data) : source;
+        }, (reference, _) => reference.ObjectNumber != 8 || scenario != "dictionary-false", new(), cancellation.Token, _ => false,
+            qualifyNullObject: scenario == "no-null-qualifier" ? null : _ =>
+            {
+                qualifications++;
+                if (scenario == "qualification-cancel") cancellation.Cancel();
+                if (scenario == "limit") throw new PdfInspectionLimitException("null-object-budget");
+                return scenario != "qualification-false";
+            });
+        if (scenario.EndsWith("cancel", StringComparison.Ordinal)) Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else
+        {
+            var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+            Assert.True(index.NamesComplete); Assert.Equal(2, index.Names.Count);
+            if (scenario is "io" or "limit") Assert.Empty(index.MissingPageNames);
+            else Assert.Equal("A", Assert.Single(index.MissingPageNames));
+        }
+        Assert.Equal(scenario is "dictionary-false" or "no-null-qualifier" ? 0 : 1, reads);
+        Assert.Equal(scenario is "qualification-cancel" or "limit" or "qualification-false" ? 1 : 0, qualifications);
     }
 
     [Theory]
@@ -246,7 +412,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("/Next false")]
     [InlineData("/Next []")]
     [InlineData("/Next << /S /GoTo /D [3 0 R /Fit] >>")]
-    [InlineData("/S null /Type null /Next null")]
+    [InlineData("/S false /Type null /Next null")]
     [InlineData("/S /GoToR /Type null")]
     [InlineData("/Custom null")]
     [InlineData("/F null")]
@@ -279,6 +445,25 @@ public sealed class PdfNamedDestinationIndexTests
         var strings = Inspect(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(A) " + first + " (B) " + second + "] >>"));
         Assert.True(strings.ByteStringsComplete);
         Assert.Equal(duplicateFirst ? "42" : "41", Assert.Single(strings.MissingPageByteStrings));
+    }
+
+    [Theory]
+    [InlineData("null", true)]
+    [InlineData("8 0 R", false)]
+    [InlineData("false", false)]
+    public void NamedSNullOriginalBytesMustActuallyContainNull(string value, bool expected)
+    {
+        var raw = "7 0 obj\n<< /Target << /D [99 0 R /Fit] /S " + value + " >> >>\nendobj\n8 0 obj\nnull\nendobj\n";
+        const string parsed = "<< /Target << /D [99 0 R /Fit] /S null >> >>";
+        var scanner = new CoreTokenScanner(new MemoryInputBytes(System.Text.Encoding.ASCII.GetBytes(parsed)), new StackDepthGuard(64), useLenientParsing: false);
+        Assert.True(scanner.MoveNext());
+        var owner = Assert.IsType<DictionaryToken>(scanner.CurrentToken);
+        var inline = Assert.IsType<DictionaryToken>(owner.Data["Target"]);
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(raw));
+        stream.Position = 1;
+        var original = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.Equal(expected, original.CheckInlineDictionary(new(7, 0), new(XrefLocation.File(0), new(7, 0), owner), "Target", null, inline));
+        Assert.Equal(1, stream.Position);
     }
 
     [Theory]
@@ -370,7 +555,7 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("/S /GoToR")]
     [InlineData("/S /URI")]
     [InlineData("/S (GoTo)")]
-    [InlineData("/S null")]
+    [InlineData("/S false")]
     [InlineData("/S 11 0 R")]
     [InlineData("/Type /Action")]
     [InlineData("/S /GoTo /Type /Other")]

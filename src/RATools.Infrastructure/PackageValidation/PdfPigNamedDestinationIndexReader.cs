@@ -246,9 +246,10 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         // PDF Reference pp. 63, 584, 648 and 654: original direct null optional
         // entries mean omission. All raw keys still require unique qualification.
         var hasAction = dictionary.TryGet(NameToken.Create("S"), out var action);
-        if (hasAction && action is not NameToken { Data: "GoTo" }) return false;
+        var isGoTo = action is NameToken { Data: "GoTo" };
+        if (hasAction && !isGoTo && action is not NullToken && !(allowIndirectNull && action is IndirectReferenceToken)) return false;
         var hasType = dictionary.TryGet(NameToken.Create("Type"), out var type);
-        if (hasType && type is not NullToken && !(hasAction && type is NameToken { Data: "Action" }) &&
+        if (hasType && type is not NullToken && !(isGoTo && type is NameToken { Data: "Action" }) &&
             !(allowIndirectNull && type is IndirectReferenceToken)) return false;
         var hasNext = dictionary.TryGet(NameToken.Create("Next"), out var next);
         if (hasNext && next is not NullToken && !(allowIndirectNull && next is IndirectReferenceToken)) return false;
@@ -256,7 +257,8 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
     }
 
     private bool OptionalNullsQualified(DictionaryToken dictionary, IndirectReference owner)
-        => (!dictionary.TryGet(NameToken.Create("Type"), out var type) || OriginalNullIfIndirect(type, owner)) &&
+        => (!dictionary.TryGet(NameToken.Create("S"), out var action) || OriginalNullIfIndirect(action, owner)) &&
+           (!dictionary.TryGet(NameToken.Create("Type"), out var type) || OriginalNullIfIndirect(type, owner)) &&
            (!dictionary.TryGet(NameToken.Create("Next"), out var next) || OriginalNullIfIndirect(next, owner));
 
     private bool OriginalNullIfIndirect(IToken value, IndirectReference owner)

@@ -1,5 +1,17 @@
 # 命名目的地目标页事实共享前置
 
+## 第364条：目的地S原始null的省略语义（2026-12-06，已完成）
+
+接续第363条，依据已保存PDF Reference第63页字典null等同省略，支持目的地字典的原始直接S null及一跳真实原始null对象；省略S后仅视为普通D字典。Type/Action仍必须伴随原始直接S/GoTo，不能由S null授权。Type/Next原有直接或一跳null资格保留，S引用必须在原始字典唯一键与引用值通过后再校验真实null对象；缺对象、错误身份、引用链、非null名称对象不视为省略。
+
+仅扩展目标目的地字典，不改变源书签/超链接动作S门槛。先24项真实红测（索引8、两规则各8），再实现、直接消费者回归、限定自审、台账和独立提交。备份 `backups/pdf-destination-s-null-20261206/`；两规则仍Partial，剩余80不变。
+
+红测24项全部失败，构建0/测试1。实现后核心686/686通过，三个项目构建0、零警告/错误、测试0。矩阵覆盖独立/内嵌、两命名空间、直接/间接D和直接/一跳null S，组合直接或一跳null Type/Next，每种组合检查正常页/缺页/错generation。边界覆盖S null搭配Type/Action、重复/转义重复S、冲突后置null、间接GoTo名称或引用链、缺对象/错generation、同值不同原始位置、真实原始字节非null、工作预算、原始资格失败不访问对象、回调取消/输入变化和失败撤销。旧S null未知夹具改为false或错误generation，合法null由新矩阵覆盖；最终同构建8组直接业务118/118，与核心686合计804个唯一testId，全部计划方法执行、零失败/跳过，各组测试退出0；主代理限定只读自审完成，无子代理。
+
+最终程序集SHA256 `f436484fb2249f732d79710bb6ecf932983ac925aa69fa112a421ebaddb1660f`，manifest `295cdc93be4ab5be78583b32ef86d8f31a75ee96a8473a03bb935796bb2310d4`，核心TRX `f6f3a8b05f8f6e43cb45bd70c68858958e9e45bacefc18b54b45369f7b393a2c`。8个实现/测试/目录输入与manifest一致，inventory/sidecar单独核对；目录167条canonical `a9c2252ac01456ad8f07de67e756b207418ff27d22602d51edbcb2fe77ea63bd`，仅5102/5202说明与范围改变，状态和计数不变。PdfPig-v113、PDF-validator-v95；剩余80条。
+
+证据 `.artifacts/local-check/pdf-destination-s-null-{red,final,consumer-00至07}-20261206/`；聚合 `.artifacts/local-check/pdf-destination-s-null-helper-20261206/aggregate.json`，副本 `backups/pdf-destination-s-null-20261206/evidence/`。构建26/26、测试5/5受保护且停止；红测和成功回执分别保留，产物在回执核对后回收。验证为本机定向构建/测试，不代表全仓、成功NuGet restore或Formal资格。后续仍有非null Next动作链、未知属性、缺失对象/更多引用链、内部导航、历史源及间接视图参数等缺口。
+
 ## 第363条：可选Type/Next的一跳原始null对象（2026-12-06，已完成）
 
 接续第362条，依据已保存PDF Reference第63页null与间接对象定义，扩展Type/Next引用一跳真实存在的null对象。必须先证明目的地字典原始唯一键与引用号/generation，再核对所指对象身份、文件偏移、原始null正文及完整endobj；读取失败/不存在对象、压缩对象、额外引用链、自引用、非null目标不授权。仅Type/Next可引用null，S及其他字段不扩展。读取及资格回调各计预算并检查取消，原始扫描保留位置恢复与终态异常传播。
