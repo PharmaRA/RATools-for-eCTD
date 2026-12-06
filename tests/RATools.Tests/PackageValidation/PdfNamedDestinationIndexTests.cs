@@ -9,6 +9,208 @@ namespace RATools.Tests.PackageValidation;
 
 public sealed class PdfNamedDestinationIndexTests
 {
+    [Theory]
+    [InlineData("8 0 obj\n100\nendobj\n", 100, true)]
+    [InlineData("8 0 obj\n+100.0\nendobj\n", 100, true)]
+    [InlineData("8 0 obj\n-.5 %number\nendobj%end", -0.5, true)]
+    [InlineData("8 0 obj\n.5\nendobj\n", 0.5, true)]
+    [InlineData("8 0 obj\n1.\nendobj\n", 1, true)]
+    [InlineData("8 0 obj\n-0\nendobj\n", 0, true)]
+    [InlineData("8 0 obj\n100\nendobj", 100, false)]
+    [InlineData("8 0 obj\n100\nendobjX\n", 100, false)]
+    [InlineData("8 0 obj\n100 null endobj\n", 100, false)]
+    [InlineData("8 0 obj\n99\nendobj\n", 100, false)]
+    [InlineData("8 1 obj\n100\nendobj\n", 100, false)]
+    [InlineData("9 0 obj\n100\nendobj\n", 100, false)]
+    [InlineData("8 0 obj\n1e2\nendobj\n", 100, false)]
+    [InlineData("8 0 obj\n100x\nendobj\n", 100, false)]
+    public void ViewParameterNumberRequiresCompleteOriginalBytes(string raw, double value, bool expected)
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(raw));
+        var number = new NumericToken(value);
+        stream.Position = 1;
+        var original = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.Equal(expected, original.CheckNumberObject(new(8, 0), new(XrefLocation.File(0), new(8, 0), number), number));
+        Assert.Equal(1, stream.Position);
+    }
+
+    [Theory]
+    [InlineData("source-id")]
+    [InlineData("source-data")]
+    [InlineData("offset")]
+    [InlineData("bytes")]
+    [InlineData("window")]
+    [InlineData("nan")]
+    [InlineData("cancel")]
+    [InlineData("changed")]
+    public void ViewParameterNumberKeepsOriginalIdentityBudgetsAndPosition(string scenario)
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes("8 0 obj\n" + (scenario == "window" ? new string(' ', 4096) : "") + "100\nendobj\n"));
+        using var cancellation = new CancellationTokenSource();
+        var number = new NumericToken(scenario == "nan" ? double.NaN : 100);
+        var source = new ObjectToken(XrefLocation.File(scenario == "offset" ? 1 : 0), new(scenario == "source-id" ? 9 : 8, 0),
+            scenario == "source-data" ? NullToken.Instance : number);
+        var original = new PdfPigNullActivationReader(stream, scenario == "bytes" ? new() { MaxFileBytes = 10 } : new(), () =>
+        {
+            if (scenario == "cancel") { cancellation.Cancel(); cancellation.Token.ThrowIfCancellationRequested(); }
+            if (scenario == "changed") throw new PackageInputChangedException("view-parameter-original");
+        }, cancellation.Token);
+        stream.Position = 2;
+        if (scenario == "cancel") Assert.ThrowsAny<OperationCanceledException>(() => original.CheckNumberObject(new(8, 0), source, number));
+        else if (scenario == "changed") Assert.Throws<PackageInputChangedException>(() => original.CheckNumberObject(new(8, 0), source, number));
+        else Assert.False(original.CheckNumberObject(new(8, 0), source, number));
+        Assert.Equal(2, stream.Position);
+    }
+
+    public static IEnumerable<object[]> IndirectViewParameterCases()
+    {
+        string[] modes = ["FitH", "FitV", "FitBH", "FitBV", "FitR", "XYZ"];
+        foreach (var mode in modes)
+            for (var wrapper = 0; wrapper < 6; wrapper++)
+                foreach (var byteString in new[] { false, true }) yield return [mode, wrapper, byteString];
+    }
+
+    [Theory]
+    [MemberData(nameof(IndirectViewParameterCases))]
+    public void IndirectViewParameterAllWrappersKeepQualifiedPageEvidence(string mode, int wrapper, bool byteString)
+    {
+        foreach (var page in new[] { "3 0 R", "99 0 R", "3 1 R" })
+        {
+            var firstParameter = (byteString ? 9 : 8) + (wrapper is 0 or 4 ? 0 : wrapper == 3 ? 2 : 1);
+            string[] parameters = mode switch { "FitR" => ["-10.5", "-20", "100", "200.5"], "XYZ" => ["null", "10.5", "0"], _ => ["null"] };
+            var references = string.Join(' ', parameters.Select((_, i) => (firstParameter + i) + " 0 R"));
+            var index = Inspect(BuildNamedView("[" + page + " /" + mode + " " + references + "]", wrapper, byteString, parameters));
+            Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+            var missing = byteString ? index.MissingPageByteStrings : index.MissingPageNames;
+            if (page == "3 0 R") Assert.Empty(missing);
+            else Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(missing));
+        }
+    }
+
+    [Theory]
+    [InlineData("FitH 9 0 R", "false")]
+    [InlineData("FitV 9 0 R", "(10)")]
+    [InlineData("FitBH 9 0 R", "/Fit")]
+    [InlineData("FitBV 9 0 R", "[]")]
+    [InlineData("FitH 9 0 R", "10 0 R")]
+    [InlineData("FitH 9 0 R", "9 0 R")]
+    [InlineData("FitH 9 1 R", "100")]
+    [InlineData("FitH 99 0 R", "100")]
+    [InlineData("FitR 0 0 9 0 R 100", "null")]
+    [InlineData("FitR 0 0 9 0 R 100", "-1")]
+    [InlineData("FitR 0 0 9 0 R 100", "0")]
+    [InlineData("XYZ null null 9 0 R", "-1")]
+    [InlineData("XYZ null null 9 0 R", "false")]
+    public void IndirectViewParameterInvalidResolvedValuesStayUnknown(string view, string value)
+    {
+        var index = Inspect(BuildNamedView("[99 0 R /" + view + "]", 0, true, value, "100"));
+        Assert.True(index.ByteStringsComplete);
+        Assert.Empty(index.MissingPageByteStrings);
+    }
+
+    [Fact]
+    public void IndirectViewModeAndParameterObjectWindowRemainUnqualified()
+    {
+        var mode = Inspect(BuildNamedView("[99 0 R 9 0 R 100]", 0, true, "/FitH"));
+        Assert.True(mode.ByteStringsComplete); Assert.Empty(mode.MissingPageByteStrings);
+        var window = Inspect(BuildNamedView("[99 0 R /FitH 9 0 R]", 0, true, new string(' ', 4096) + "100"));
+        Assert.True(window.ByteStringsComplete); Assert.Empty(window.MissingPageByteStrings);
+    }
+
+    [Theory]
+    [InlineData("qualification-false")]
+    [InlineData("missing-qualifier")]
+    [InlineData("wrong-number")]
+    [InlineData("wrong-generation")]
+    [InlineData("missing")]
+    [InlineData("nan")]
+    [InlineData("infinity")]
+    [InlineData("read-cancel")]
+    [InlineData("qualification-cancel")]
+    [InlineData("read-changed")]
+    [InlineData("qualification-changed")]
+    [InlineData("read-io")]
+    [InlineData("qualification-limit")]
+    public void ViewParameterCallbacksPreserveInventoryAndTerminalFailures(string scenario)
+    {
+        using var stream = new MemoryStream(Build("/Dests 7 0 R", "<< /A [98 0 R /Fit] /B [99 0 R /FitH 8 0 R] >>", "100"));
+        using var document = PdfDocument.Open(stream);
+        using var cancellation = new CancellationTokenSource();
+        var reads = 0; var qualifications = 0;
+        var reader = new PdfPigNamedDestinationIndexReader(reference =>
+        {
+            var source = document.Structure.GetObject(reference);
+            if (reference.ObjectNumber != 8) return source;
+            reads++;
+            if (scenario == "read-cancel") cancellation.Cancel();
+            if (scenario == "read-changed") throw new PackageInputChangedException("parameter-read");
+            if (scenario == "read-io") throw new IOException("parameter-read");
+            if (scenario == "missing") return null;
+            if (scenario is "nan" or "infinity") return new ObjectToken(source.Position, reference, new NumericToken(scenario == "nan" ? double.NaN : double.PositiveInfinity));
+            return scenario is "wrong-number" or "wrong-generation" ? new ObjectToken(source.Position,
+                new(scenario == "wrong-number" ? 88 : 8, scenario == "wrong-generation" ? 1 : 0), source.Data) : source;
+        }, (_, _) => true, new(), cancellation.Token, _ => false, qualifyViewParameter: scenario == "missing-qualifier" ? null : (_, _) =>
+        {
+            qualifications++;
+            if (scenario == "qualification-cancel") cancellation.Cancel();
+            if (scenario == "qualification-changed") throw new PackageInputChangedException("parameter-qualification");
+            if (scenario == "qualification-limit") throw new PdfInspectionLimitException("parameter-qualification");
+            return scenario != "qualification-false";
+        });
+        if (scenario.EndsWith("cancel", StringComparison.Ordinal)) Assert.ThrowsAny<OperationCanceledException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else if (scenario.EndsWith("changed", StringComparison.Ordinal)) Assert.Throws<PackageInputChangedException>(() => reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary));
+        else
+        {
+            var index = reader.Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+            Assert.True(index.NamesComplete); Assert.Equal(2, index.Names.Count);
+            if (scenario is "read-io" or "qualification-limit") Assert.Empty(index.MissingPageNames);
+            else Assert.Equal("A", Assert.Single(index.MissingPageNames));
+        }
+        Assert.Equal(scenario == "missing-qualifier" ? 0 : 1, reads);
+        Assert.Equal(scenario.StartsWith("qualification-", StringComparison.Ordinal) ? 1 : 0, qualifications);
+    }
+
+    [Fact]
+    public void ViewParameterResolutionDoesNotMutateParserArrayAndConsumesBudget()
+    {
+        using var stream = new MemoryStream(BuildNamedView("[99 0 R /XYZ 8 0 R 8 0 R 8 0 R]", 0, false, "100"));
+        using var document = PdfDocument.Open(stream);
+        var dictionary = Assert.IsType<DictionaryToken>(document.Structure.GetObject(new(7, 0)).Data);
+        var originalArray = Assert.IsType<ArrayToken>(dictionary.Data["Missing"]);
+        PdfNamedDestinationIndex Read(int work) => new PdfPigNamedDestinationIndexReader(document.Structure.GetObject,
+            (_, _) => true, new() { MaxPdfObjects = work }, CancellationToken.None, _ => false, qualifyViewParameter: (_, _) => true)
+            .Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        var sufficient = Enumerable.Range(1, 128).First(work => Read(work).MissingPageNames.Count == 1);
+        var limited = Read(sufficient - 1);
+        Assert.True(limited.NamesComplete); Assert.Empty(limited.MissingPageNames);
+        for (var i = 2; i < 5; i++) Assert.IsType<IndirectReferenceToken>(originalArray.Data[i]);
+    }
+
+    [Theory]
+    [InlineData("FitH", false)]
+    [InlineData("FitH", true)]
+    [InlineData("FitV", false)]
+    [InlineData("FitV", true)]
+    [InlineData("FitBH", false)]
+    [InlineData("FitBH", true)]
+    [InlineData("FitBV", false)]
+    [InlineData("FitBV", true)]
+    [InlineData("FitR", false)]
+    [InlineData("FitR", true)]
+    [InlineData("XYZ", false)]
+    [InlineData("XYZ", true)]
+    public void NamedIndirectViewParameterRetainsMissingPage(string mode, bool byteString)
+    {
+        var parameter = byteString ? 9 : 8;
+        var view = mode switch { "FitR" => "FitR 0 0 " + parameter + " 0 R 100", "XYZ" => "XYZ null null " + parameter + " 0 R", _ => mode + " " + parameter + " 0 R" };
+        var array = "[99 0 R /" + view + "]";
+        var index = Inspect(byteString
+            ? Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(Missing) " + array + "] >>", "100")
+            : Build("/Dests 7 0 R", "<< /Missing " + array + " >>", "100"));
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
     public static IEnumerable<object[]> SNullDestinationCases()
     {
         foreach (var inline in new[] { false, true })
@@ -759,7 +961,7 @@ public sealed class PdfNamedDestinationIndexTests
         Assert.Equal(0, pageChecks);
     }
 
-    private static byte[] BuildNamedView(string array, int wrapper, bool byteString)
+    private static byte[] BuildNamedView(string array, int wrapper, bool byteString, params string[] parameters)
     {
         var valueObject = byteString ? 9 : 8;
         var extra = new List<string>();
@@ -776,6 +978,7 @@ public sealed class PdfNamedDestinationIndexTests
         if (wrapper is 1 or 5) extra.Add(array);
         if (wrapper == 2) extra.Add("<< /D " + array + " >>");
         if (wrapper == 3) { extra.Add("<< /D " + (valueObject + 1) + " 0 R >>"); extra.Add(array); }
+        extra.AddRange(parameters);
         return Build(byteString ? "/Names 7 0 R" : "/Dests 7 0 R", extra.ToArray());
     }
 

@@ -17,6 +17,27 @@ public sealed class FdaPdfBookmarkPageRuleTests
     private const string RuleId = "FDA47-5102";
 
     [Theory]
+    [InlineData("FitH", false, false, false)]
+    [InlineData("FitV", true, true, false)]
+    [InlineData("FitBH", false, false, true)]
+    [InlineData("FitBV", true, true, true)]
+    [InlineData("FitR", false, true, false)]
+    [InlineData("XYZ", true, false, true)]
+    public async Task NamedIndirectViewParameterMissingPageFails(string mode, bool byteString, bool targetFirst, bool history)
+    {
+        var parameter = byteString ? 9 : 8;
+        var view = mode switch { "FitR" => "FitR 0 0 " + parameter + " 0 R 100", "XYZ" => "XYZ null null " + parameter + " 0 R", _ => mode + " " + parameter + " 0 R" };
+        var array = "[99 0 R /" + view + "]";
+        var fixture = await Fixture(byteString ? "(Missing)" : "/Missing", "valid", targetFirst, history, separateAction: true,
+            targetCatalog: byteString ? "/Names 7 0 R" : "/Dests 7 0 R",
+            targetObjects: byteString ? ["<< /Dests 8 0 R >>", "<< /Names [(Missing) " + array + "] >>", "100"] : ["<< /Missing " + array + " >>", "100"]);
+        var result = await Run(fixture);
+        Assert.All(result.Documents, document => Assert.Null(document.Facts!.Basics.ParseError));
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Contains("named-destination-page", Assert.Single(check.Findings).Location!.FieldPath, StringComparison.Ordinal);
+    }
+    [Theory]
     [InlineData(false, false, false)]
     [InlineData(false, false, true)]
     [InlineData(false, true, false)]
@@ -707,6 +728,70 @@ public sealed class FdaPdfBookmarkPageRuleTests
     {
         var fixture = await Fixture("(Missing)", "valid", targetFirst, separateAction: true,
             targetCatalog: "/Names 7 0 R", targetObjects: ["<< /Dests 8 0 R >>", "<< /Names [(Missing) << /S /GoTo /D 9 0 R /Type /Action >>] >>", "[99 0 R /XYZ null null 0]"]);
+        var documents = (await Run(fixture)).Documents.OrderBy(item => item.LogicalPath, StringComparer.Ordinal).ToArray();
+        foreach (var allowance in new[] { 0, 1 })
+        {
+            var inspection = new FdaPdfBookmarkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            foreach (var document in documents) inspection.Observe(document, allowance - inspection.FindingCount);
+            Assert.Equal(allowance == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, inspection.Finish(true)!.Status);
+            Assert.Equal(allowance, inspection.FindingCount);
+        }
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfBookmarkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => { foreach (var document in documents) cancelled.Observe(document, 1); });
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        var result = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
+    [Theory]
+    [InlineData(0, false, false)]
+    [InlineData(1, true, false)]
+    [InlineData(2, false, true)]
+    [InlineData(3, true, true)]
+    [InlineData(4, false, true)]
+    [InlineData(5, true, false)]
+    public async Task NamedIndirectParameterAcrossWrappersKeepsTargetBinding(int wrapper, bool targetFirst, bool history)
+    {
+        var parameter = 9 + (wrapper is 0 or 4 ? 0 : wrapper == 3 ? 2 : 1);
+        var array = "[99 0 R /XYZ null null " + parameter + " 0 R]";
+        var value = wrapper switch { 0 => array, 1 or 2 or 3 => "9 0 R", 4 => "<< /D " + array + " >>", _ => "<< /D 9 0 R >>" };
+        var objects = new List<string> { "<< /Dests 8 0 R >>", "<< /Names [(Missing) " + value + "] >>" };
+        if (wrapper is 1 or 5) objects.Add(array);
+        if (wrapper == 2) objects.Add("<< /D " + array + " >>");
+        if (wrapper == 3) { objects.Add("<< /D 10 0 R >>"); objects.Add(array); }
+        objects.Add("1.25");
+        var fixture = await Fixture("(Missing)", "valid", targetFirst, history, separateAction: true,
+            targetCatalog: "/Names 7 0 R", targetObjects: objects.ToArray());
+        Assert.Equal(CheckStatus.Fail, Assert.Single((await Run(fixture)).Checks, check => check.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("XYZ null null 9 0 R", "-1")]
+    [InlineData("FitR 0 0 9 0 R 100", "null")]
+    [InlineData("FitR 0 0 9 0 R 100", "0")]
+    [InlineData("FitH 9 0 R", "false")]
+    [InlineData("FitH 9 0 R", "10 0 R")]
+    [InlineData("FitH 9 1 R", "100")]
+    [InlineData("FitH 99 0 R", "100")]
+    public async Task NamedIndirectParameterUnqualifiedValuesRemainUnknown(string view, string value)
+    {
+        var fixture = await Fixture("(Missing)", "valid", separateAction: true,
+            targetCatalog: "/Names 7 0 R", targetObjects: ["<< /Dests 8 0 R >>", "<< /Names [(Missing) [99 0 R /" + view + "]] >>", value, "100"]);
+        var check = Assert.Single((await Run(fixture)).Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NamedIndirectParameterRetainsAllowanceCancellationAndPartialReport(bool targetFirst)
+    {
+        var fixture = await Fixture("(Missing)", "valid", targetFirst, separateAction: true,
+            targetCatalog: "/Names 7 0 R", targetObjects: ["<< /Dests 8 0 R >>", "<< /Names [(Missing) << /D 9 0 R >>] >>", "[99 0 R /XYZ null null 10 0 R]", "0"]);
         var documents = (await Run(fixture)).Documents.OrderBy(item => item.LogicalPath, StringComparer.Ordinal).ToArray();
         foreach (var allowance in new[] { 0, 1 })
         {

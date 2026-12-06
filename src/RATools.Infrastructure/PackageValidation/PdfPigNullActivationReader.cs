@@ -1,4 +1,5 @@
 using RATools.Application.PackageValidation;
+using System.Globalization;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Tokenization.Scanner;
 using UglyToad.PdfPig.Tokens;
@@ -28,15 +29,20 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
     internal bool CheckNullObject(IndirectReference reference, ObjectToken? source)
         => source?.Data is NullToken && Check(reference, source, false, nullObject: true);
 
+    internal bool CheckNumberObject(IndirectReference reference, ObjectToken? source, NumericToken expected)
+        => double.IsFinite(expected.Double) && source?.Data is NumericToken number && number.Equals(expected) &&
+            Check(reference, source, false, expectedNumber: expected);
+
     internal bool CheckInlineDictionary(IndirectReference reference, ObjectToken? source, string entryKey,
         int? arrayIndex, DictionaryToken expected)
         => Check(reference, source, false, inline: (entryKey, arrayIndex, expected));
 
     private bool Check(IndirectReference reference, ObjectToken? source, bool requireNullActivation, bool streamObject = false,
-        ArrayToken? expectedArray = null, (string Key, int? Index, DictionaryToken Expected)? inline = null, bool nullObject = false)
+        ArrayToken? expectedArray = null, (string Key, int? Index, DictionaryToken Expected)? inline = null, bool nullObject = false,
+        NumericToken? expectedNumber = null)
     {
         var dictionary = streamObject ? (source?.Data as StreamToken)?.StreamDictionary : source?.Data as DictionaryToken;
-        if (source is null || source.Number != reference || dictionary is null && expectedArray is null && !nullObject ||
+        if (source is null || source.Number != reference || dictionary is null && expectedArray is null && !nullObject && expectedNumber is null ||
             source.Position.Type != XrefEntryType.File || !stream.CanSeek) return false;
         var offset = source.Position.Value1;
         if (offset < 0 || offset >= stream.Length) return false;
@@ -52,6 +58,7 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
             if (stream.ReadAtLeast(bytes, size, throwOnEndOfStream: false) != size) return false;
             token.ThrowIfCancellationRequested();
             if (nullObject) return InspectNullObject(bytes, reference);
+            if (expectedNumber is not null) return InspectNumberObject(bytes, reference, expectedNumber);
             if (expectedArray is not null) return InspectArray(bytes, reference, expectedArray);
             if (!Inspect(bytes, reference, dictionary!, requireNullActivation, streamObject)) return false;
             return inline is null || InspectInlineDictionary(bytes, dictionary!, inline.Value.Key, inline.Value.Index, inline.Value.Expected);
@@ -66,6 +73,32 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
             try { stream.Position = saved; }
             catch (Exception) when (terminalFailure) { }
         }
+    }
+
+    private bool InspectNumberObject(byte[] bytes, IndirectReference reference, NumericToken expected)
+    {
+        var scanner = Scanner(bytes);
+        if (!Integer(Next(scanner), reference.ObjectNumber) || scanner.CurrentTokenStart != 0 ||
+            !Integer(Next(scanner), reference.Generation) || Next(scanner) is not OperatorToken { Data: "obj" } ||
+            Next(scanner) is not NumericToken number || !number.Equals(expected)) return false;
+        var start = (int)scanner.CurrentTokenStart;
+        if (start < 0 || start >= bytes.Length) return false;
+        var end = start;
+        if (bytes[end] is (byte)'+' or (byte)'-') end++;
+        var digits = 0; var dots = 0;
+        while (end < bytes.Length && (bytes[end] is >= (byte)'0' and <= (byte)'9' or (byte)'.'))
+        {
+            tick(); token.ThrowIfCancellationRequested();
+            if (bytes[end++] == '.') dots++; else digits++;
+        }
+        if (digits == 0 || dots > 1 || end >= bytes.Length ||
+            bytes[end] is not (0 or 9 or 10 or 12 or 13 or 32 or (byte)'%') ||
+            !double.TryParse(System.Text.Encoding.ASCII.GetString(bytes, start, end - start),
+                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsed) ||
+            !double.IsFinite(parsed) || parsed != expected.Double || Next(scanner) is not OperatorToken { Data: "endobj" }) return false;
+        var delimiter = scanner.CurrentTokenStart + 6;
+        return delimiter < bytes.Length && bytes.AsSpan((int)scanner.CurrentTokenStart, 6).SequenceEqual("endobj"u8) &&
+            bytes[(int)delimiter] is 0 or 9 or 10 or 12 or 13 or 32 or (byte)'%';
     }
 
     private bool InspectNullObject(byte[] bytes, IndirectReference reference)
