@@ -33,16 +33,19 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
         => double.IsFinite(expected.Double) && source?.Data is NumericToken number && number.Equals(expected) &&
             Check(reference, source, false, expectedNumber: expected);
 
+    internal bool CheckNameObject(IndirectReference reference, ObjectToken? source, NameToken expected)
+        => source?.Data is NameToken name && name.Equals(expected) && Check(reference, source, false, expectedName: expected);
+
     internal bool CheckInlineDictionary(IndirectReference reference, ObjectToken? source, string entryKey,
         int? arrayIndex, DictionaryToken expected)
         => Check(reference, source, false, inline: (entryKey, arrayIndex, expected));
 
     private bool Check(IndirectReference reference, ObjectToken? source, bool requireNullActivation, bool streamObject = false,
         ArrayToken? expectedArray = null, (string Key, int? Index, DictionaryToken Expected)? inline = null, bool nullObject = false,
-        NumericToken? expectedNumber = null)
+        NumericToken? expectedNumber = null, NameToken? expectedName = null)
     {
         var dictionary = streamObject ? (source?.Data as StreamToken)?.StreamDictionary : source?.Data as DictionaryToken;
-        if (source is null || source.Number != reference || dictionary is null && expectedArray is null && !nullObject && expectedNumber is null ||
+        if (source is null || source.Number != reference || dictionary is null && expectedArray is null && !nullObject && expectedNumber is null && expectedName is null ||
             source.Position.Type != XrefEntryType.File || !stream.CanSeek) return false;
         var offset = source.Position.Value1;
         if (offset < 0 || offset >= stream.Length) return false;
@@ -59,6 +62,7 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
             token.ThrowIfCancellationRequested();
             if (nullObject) return InspectNullObject(bytes, reference);
             if (expectedNumber is not null) return InspectNumberObject(bytes, reference, expectedNumber);
+            if (expectedName is not null) return InspectNameObject(bytes, reference, expectedName);
             if (expectedArray is not null) return InspectArray(bytes, reference, expectedArray);
             if (!Inspect(bytes, reference, dictionary!, requireNullActivation, streamObject)) return false;
             return inline is null || InspectInlineDictionary(bytes, dictionary!, inline.Value.Key, inline.Value.Index, inline.Value.Expected);
@@ -74,6 +78,43 @@ internal sealed class PdfPigNullActivationReader(Stream stream, PackageReadLimit
             catch (Exception) when (terminalFailure) { }
         }
     }
+
+    private bool InspectNameObject(byte[] bytes, IndirectReference reference, NameToken expected)
+    {
+        var scanner = Scanner(bytes);
+        if (!Integer(Next(scanner), reference.ObjectNumber) || scanner.CurrentTokenStart != 0 ||
+            !Integer(Next(scanner), reference.Generation) || Next(scanner) is not OperatorToken { Data: "obj" } ||
+            Next(scanner) is not NameToken name || !name.Equals(expected)) return false;
+        var start = (int)scanner.CurrentTokenStart;
+        if (start < 0 || start >= bytes.Length || bytes[start] != '/') return false;
+        var at = start + 1; var matched = 0;
+        while (at < bytes.Length && bytes[at] is not (0 or 9 or 10 or 12 or 13 or 32 or
+            (byte)'(' or (byte)')' or (byte)'<' or (byte)'>' or (byte)'[' or (byte)']' or (byte)'/' or (byte)'%'))
+        {
+            tick(); token.ThrowIfCancellationRequested();
+            var value = (int)bytes[at++];
+            if (value == '#')
+            {
+                if (at + 1 >= bytes.Length || HexDigit(bytes[at]) is not { } high || HexDigit(bytes[at + 1]) is not { } low) return false;
+                value = high * 16 + low; at += 2;
+            }
+            // View modes are ASCII names; do not normalize or repair raw bytes.
+            if (value is < 33 or > 126 || matched >= expected.Data.Length || expected.Data[matched++] != value) return false;
+        }
+        if (matched == 0 || matched != expected.Data.Length || at >= bytes.Length ||
+            Next(scanner) is not OperatorToken { Data: "endobj" }) return false;
+        var delimiter = scanner.CurrentTokenStart + 6;
+        return delimiter < bytes.Length && bytes.AsSpan((int)scanner.CurrentTokenStart, 6).SequenceEqual("endobj"u8) &&
+            bytes[(int)delimiter] is 0 or 9 or 10 or 12 or 13 or 32 or (byte)'%';
+    }
+
+    private static int? HexDigit(byte value) => value switch
+    {
+        >= (byte)'0' and <= (byte)'9' => value - '0',
+        >= (byte)'A' and <= (byte)'F' => value - 'A' + 10,
+        >= (byte)'a' and <= (byte)'f' => value - 'a' + 10,
+        _ => null
+    };
 
     private bool InspectNumberObject(byte[] bytes, IndirectReference reference, NumericToken expected)
     {

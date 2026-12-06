@@ -17,6 +17,28 @@ public sealed class FdaPdfBookmarkPageRuleTests
     private const string RuleId = "FDA47-5102";
 
     [Theory]
+    [InlineData("Fit", "", false, false, false)]
+    [InlineData("FitB", "", true, true, false)]
+    [InlineData("FitH", "null", false, false, true)]
+    [InlineData("FitV", "-10", true, true, true)]
+    [InlineData("FitBH", "10", false, true, false)]
+    [InlineData("FitBV", "null", true, false, true)]
+    [InlineData("FitR", "0 0 100 100", false, true, true)]
+    [InlineData("XYZ", "null null 0", true, false, false)]
+    public async Task NamedIndirectViewModeMissingPageFails(string mode, string parameters, bool byteString, bool targetFirst, bool history)
+    {
+        var modeObject = byteString ? 9 : 8;
+        var array = "[99 0 R " + modeObject + " 0 R " + parameters + "]";
+        var fixture = await Fixture(byteString ? "(Missing)" : "/Missing", "valid", targetFirst, history, separateAction: true,
+            targetCatalog: byteString ? "/Names 7 0 R" : "/Dests 7 0 R",
+            targetObjects: byteString ? ["<< /Dests 8 0 R >>", "<< /Names [(Missing) " + array + "] >>", "/" + mode] : ["<< /Missing " + array + " >>", "/" + mode]);
+        var result = await Run(fixture);
+        Assert.All(result.Documents, document => Assert.Null(document.Facts!.Basics.ParseError));
+        var check = Assert.Single(result.Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.Fail, check.Status);
+        Assert.Contains("named-destination-page", Assert.Single(check.Findings).Location!.FieldPath, StringComparison.Ordinal);
+    }
+    [Theory]
     [InlineData("FitH", false, false, false)]
     [InlineData("FitV", true, true, false)]
     [InlineData("FitBH", false, false, true)]
@@ -785,6 +807,72 @@ public sealed class FdaPdfBookmarkPageRuleTests
         var check = Assert.Single((await Run(fixture)).Checks, item => item.RuleId == RuleId);
         Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
     }
+    [Theory]
+    [InlineData(0, false, false)]
+    [InlineData(1, true, false)]
+    [InlineData(2, false, true)]
+    [InlineData(3, true, true)]
+    [InlineData(4, false, true)]
+    [InlineData(5, true, false)]
+    public async Task NamedIndirectModeAcrossWrappersKeepsTargetBinding(int wrapper, bool targetFirst, bool history)
+    {
+        var modeObject = 9 + (wrapper is 0 or 4 ? 0 : wrapper == 3 ? 2 : 1);
+        var array = "[99 0 R " + modeObject + " 0 R null null " + (modeObject + 1) + " 0 R]";
+        var value = wrapper switch { 0 => array, 1 or 2 or 3 => "9 0 R", 4 => "<< /D " + array + " >>", _ => "<< /D 9 0 R >>" };
+        var objects = new List<string> { "<< /Dests 8 0 R >>", "<< /Names [(Missing) " + value + "] >>" };
+        if (wrapper is 1 or 5) objects.Add(array);
+        if (wrapper == 2) objects.Add("<< /D " + array + " >>");
+        if (wrapper == 3) { objects.Add("<< /D 10 0 R >>"); objects.Add(array); }
+        objects.Add("/X#59Z"); objects.Add("1.25");
+        var fixture = await Fixture("(Missing)", "valid", targetFirst, history, separateAction: true,
+            targetCatalog: "/Names 7 0 R", targetObjects: objects.ToArray());
+        var result = await Run(fixture);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.Checks, check => check.RuleId == RuleId).Status);
+    }
+
+    [Theory]
+    [InlineData("9 0 R", "", "/Other")]
+    [InlineData("9 0 R", "", "(Fit)")]
+    [InlineData("9 0 R", "", "null")]
+    [InlineData("9 0 R", "", "10 0 R")]
+    [InlineData("9 1 R", "", "/Fit")]
+    [InlineData("99 0 R", "", "/Fit")]
+    [InlineData("9 0 R", "null", "/Fit")]
+    [InlineData("9 0 R", "null null -1", "/XYZ")]
+    public async Task NamedIndirectModeUnqualifiedObjectOrGrammarRemainsUnknown(string mode, string parameters, string value)
+    {
+        var fixture = await Fixture("(Missing)", "valid", separateAction: true,
+            targetCatalog: "/Names 7 0 R", targetObjects: ["<< /Dests 8 0 R >>", "<< /Names [(Missing) [99 0 R " + mode + " " + parameters + "]] >>", value, "/Fit"]);
+        var check = Assert.Single((await Run(fixture)).Checks, item => item.RuleId == RuleId);
+        Assert.Equal(CheckStatus.NotEvaluated, check.Status); Assert.Empty(check.Findings);
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NamedIndirectModeRetainsAllowanceCancellationAndPartialReport(bool targetFirst)
+    {
+        var fixture = await Fixture("(Missing)", "valid", targetFirst, separateAction: true,
+            targetCatalog: "/Names 7 0 R", targetObjects: ["<< /Dests 8 0 R >>", "<< /Names [(Missing) << /D 9 0 R >>] >>", "[99 0 R 10 0 R null null 11 0 R]", "/XYZ", "0"]);
+        var documents = (await Run(fixture)).Documents.OrderBy(item => item.LogicalPath, StringComparer.Ordinal).ToArray();
+        foreach (var allowance in new[] { 0, 1 })
+        {
+            var inspection = new FdaPdfBookmarkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, CancellationToken.None);
+            foreach (var document in documents) inspection.Observe(document, allowance - inspection.FindingCount);
+            Assert.Equal(allowance == 0 ? CheckStatus.NotEvaluated : CheckStatus.Fail, inspection.Finish(true)!.Status);
+            Assert.Equal(allowance, inspection.FindingCount);
+        }
+        using var cancellation = new CancellationTokenSource(); RuleCheckResult? retained = null;
+        var cancelled = new FdaPdfBookmarkPageRule.Inspection(fixture.Input, fixture.Files, fixture.Context, cancellation.Token,
+            check => { retained = check; if (check.Status == CheckStatus.Fail) cancellation.Cancel(); });
+        Assert.ThrowsAny<OperationCanceledException>(() => { foreach (var document in documents) cancelled.Observe(document, 1); });
+        Assert.Equal(CheckStatus.Fail, retained!.Status);
+        var result = await new PackageDeliveryInspector(new PdfPigPackageInspector(), standards: fixture.Context)
+            .InspectAsync(fixture.Input, PackageValidationCatalog.UsProfile);
+        Assert.Equal(ImplementationStatus.Partial, fixture.Context.Catalog.Rules[RuleId].ImplementationStatus);
+        Assert.Equal(CheckStatus.Fail, Assert.Single(result.CreateReport(PackageValidationMode.Development).Coverage,
+            item => item.RuleId == RuleId).CheckStatus);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -11,7 +11,8 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
     Func<IndirectReference, ArrayToken, bool>? qualifyArray = null,
     Func<IndirectReference, string, int?, DictionaryToken, bool>? qualifyInlineDictionary = null,
     Func<IndirectReference, bool>? qualifyNullObject = null,
-    Func<IndirectReference, IToken, bool>? qualifyViewParameter = null)
+    Func<IndirectReference, IToken, bool>? qualifyViewParameter = null,
+    Func<IndirectReference, NameToken, bool>? qualifyViewMode = null)
 {
     private sealed record PageCandidate(string Key, IToken Value, IndirectReference Owner, string EntryKey, int? ArrayIndex);
     private int _work = limits.MaxPdfObjects;
@@ -162,7 +163,7 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         // page-object reference within the document that owns the name index.
         if (containsQualifiedPage is not null && (value is IndirectReferenceToken ||
             value is DictionaryToken && qualifyInlineDictionary is not null ||
-            QualifiedViewPage(value) is not null || HasIndirectViewParameter(value)))
+            QualifiedViewPage(value) is not null || HasIndirectViewParameter(value) || HasIndirectViewMode(value)))
             pages.Add(new(key, value, owner, entryKey, arrayIndex));
     }
 
@@ -203,6 +204,7 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
                         value = indirectArray;
                     }
                 }
+                if (HasIndirectViewMode(value)) value = ResolveViewMode((ArrayToken)value!);
                 if (HasIndirectViewParameter(value)) value = ResolveViewParameters((ArrayToken)value!);
                 if (QualifiedViewPage(value) is not { } target) continue;
                 var present = containsQualifiedPage(target);
@@ -215,17 +217,41 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         return complete ? missing : [];
     }
 
+    private bool HasIndirectViewMode(IToken? value) => qualifyViewMode is not null &&
+        value is ArrayToken { Length: 2 or 3 or 5 or 6 } array &&
+        array.Data[0] is IndirectReferenceToken && array.Data[1] is IndirectReferenceToken;
+
+    private ArrayToken? ResolveViewMode(ArrayToken array)
+    {
+        var reference = (IndirectReferenceToken)array.Data[1];
+        Tick();
+        var source = readObject(reference.Data);
+        token.ThrowIfCancellationRequested();
+        if (source?.Number != reference.Data || source.Data is not NameToken mode ||
+            ViewLength(mode.Data) != array.Length) return null;
+        Tick();
+        var qualified = qualifyViewMode!(reference.Data, mode);
+        token.ThrowIfCancellationRequested();
+        if (!qualified) return null;
+        var values = array.Data.ToArray();
+        values[1] = mode;
+        return new ArrayToken(values);
+    }
+
+    private static int ViewLength(string mode) => mode switch
+    {
+        "Fit" or "FitB" => 2,
+        "FitH" or "FitV" or "FitBH" or "FitBV" => 3,
+        "XYZ" => 5,
+        "FitR" => 6,
+        _ => 0
+    };
+
     private bool HasIndirectViewParameter(IToken? value)
     {
         if (qualifyViewParameter is null || value is not ArrayToken array || array.Length < 2 ||
             array.Data[0] is not IndirectReferenceToken || array.Data[1] is not NameToken mode) return false;
-        var expected = mode.Data switch
-        {
-            "FitH" or "FitV" or "FitBH" or "FitBV" => 3,
-            "XYZ" => 5,
-            "FitR" => 6,
-            _ => 0
-        };
+        var expected = ViewLength(mode.Data);
         if (array.Length != expected) return false;
         for (var i = 2; i < expected; i++) if (array.Data[i] is IndirectReferenceToken) return true;
         return false;
