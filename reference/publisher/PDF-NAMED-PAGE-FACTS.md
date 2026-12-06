@@ -1,5 +1,19 @@
 # 命名目的地目标页事实共享前置
 
+## 第363条：可选Type/Next的一跳原始null对象（2026-12-06，已完成）
+
+接续第362条，依据已保存PDF Reference第63页null与间接对象定义，扩展Type/Next引用一跳真实存在的null对象。必须先证明目的地字典原始唯一键与引用号/generation，再核对所指对象身份、文件偏移、原始null正文及完整endobj；读取失败/不存在对象、压缩对象、额外引用链、自引用、非null目标不授权。仅Type/Next可引用null，S及其他字段不扩展。读取及资格回调各计预算并检查取消，原始扫描保留位置恢复与终态异常传播。
+
+先24项真实PDF红测（索引8、两规则各8），再实现、定向回归、自审、台账及独立提交。备份 `backups/pdf-optional-indirect-null-20261206/`；两规则仍Partial、剩余80不变。
+
+红测24项全部失败（构建0/测试1）。首候选601/627、26项失败：原始null校验错误地要求扫描器token起止差等于4；受保护最小字节探针确认固定PdfPig的NullToken位置包含已消费的分隔符，合法null的起止差为5。改为从token起点核对四字节null及其合法分隔符，再独立校验完整endobj，未放宽对象身份或终止符。探针 `scan-null.log` 与进程回执保留在本项helper证据目录。
+
+修正后的核心627/627、三个项目构建0、零警告/错误、测试0。覆盖普通D/GoTo、独立/内嵌、两命名空间、直接/间接D、Type/Next独立或共享一跳null对象；每种组合验证正常页、缺页和错generation。边界覆盖原始null正文/对象头/终止符、错误对象身份/偏移、窗口/字节/工作预算、位置恢复、缺对象/额外链/非null目标、重复键、原始字典资格失败不读取null对象、回调取消/输入变化和后部失败撤销。最终同构建8组直接业务106/106，与核心627合计733个唯一testId，全部计划方法执行、零失败/跳过，各组测试退出0；主代理限定只读自审完成，无子代理。
+
+最终程序集SHA256 `5e91d39a4ebf54b29b237d11a5b4d55d5ff0fd4f852d726c5293eb30631b7832`，manifest `984bb0398d1c0ee29f4532d28221ff3325c53a0830dcad691870ae4ca2e2b52f`，核心TRX `a7d5fe98a600f4702c4ec32d2db2a203b2133b3dbee71debecd29d7df29e600d`。9个实现/测试/目录输入与manifest一致，inventory/sidecar单独核对；目录167条canonical `ad938860118328649db082170aaff3757c58ba3f6985637321d82c6c62e383f7`，仅5102/5202说明和范围变化，状态/计数不变。PdfPig-v112、PDF-validator-v95；剩余80条。
+
+证据 `.artifacts/local-check/pdf-optional-indirect-null-{red,final,final2,consumer-00至07}-20261206/`；聚合及标量位置探针 `.artifacts/local-check/pdf-optional-indirect-null-helper-20261206/`，副本 `backups/pdf-optional-indirect-null-20261206/evidence/`。构建26/26、测试5/5受保护且停止；红测、首候选失败、探针及最终成功回执分别保留，产物在回执核对后回收。验证为本机定向构建/测试，不代表全仓、成功NuGet restore或Formal资格。缺失对象与更多引用链仍未知；后续S null、非null Next动作链、未知属性、内部导航、历史源和间接视图参数继续留队。
+
 ## 第362条：目的地可选Type/Next的直接null（2026-12-06，已完成）
 
 接续第361条，实际读取PDF Reference第63页“字典项值为null等同省略”。只允许原始唯一键资格通过的直接Type null与Next null，适用于普通D字典或已支持GoTo字典；原始键仍完整保留并校验，重复/冲突键不能因最后值null而放行。非null Next、间接null、S null及未知属性继续未知。保留Type/Action需S/GoTo、完整目标页树、预算与取消资格。本项修正先前刻意保留的null语义缺口，不改变规则Partial状态。

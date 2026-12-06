@@ -9,7 +9,8 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
     Func<IndirectReference, DictionaryToken, bool> qualifyDictionary, PackageReadLimits limits, CancellationToken token,
     Func<IndirectReference, bool?>? containsQualifiedPage = null,
     Func<IndirectReference, ArrayToken, bool>? qualifyArray = null,
-    Func<IndirectReference, string, int?, DictionaryToken, bool>? qualifyInlineDictionary = null)
+    Func<IndirectReference, string, int?, DictionaryToken, bool>? qualifyInlineDictionary = null,
+    Func<IndirectReference, bool>? qualifyNullObject = null)
 {
     private sealed record PageCandidate(string Key, IToken Value, IndirectReference Owner, string EntryKey, int? ArrayIndex);
     private int _work = limits.MaxPdfObjects;
@@ -181,12 +182,12 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
                 {
                     value = Destination(reference.Data);
                 }
-                else if (value is DictionaryToken inline && SupportedDestinationDictionary(inline) && qualifyInlineDictionary is not null)
+                else if (value is DictionaryToken inline && SupportedDestinationDictionary(inline, allowIndirectNull: true) && qualifyInlineDictionary is not null)
                 {
                     Tick();
                     var qualified = qualifyInlineDictionary(page.Owner, page.EntryKey, page.ArrayIndex, inline);
                     token.ThrowIfCancellationRequested();
-                    if (!qualified || !inline.TryGet(NameToken.Create("D"), out value)) continue;
+                    if (!qualified || !OptionalNullsQualified(inline, page.Owner) || !inline.TryGet(NameToken.Create("D"), out value)) continue;
                     if (value is IndirectReferenceToken arrayReference)
                     {
                         if (arrayReference.Data == page.Owner || qualifyArray is null) continue;
@@ -237,7 +238,7 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
 
     private static bool Coordinate(IToken value) => value is NullToken || value is NumericToken number && double.IsFinite(number.Double);
 
-    internal static bool SupportedDestinationDictionary(DictionaryToken dictionary)
+    internal static bool SupportedDestinationDictionary(DictionaryToken dictionary, bool allowIndirectNull = false)
     {
         if (!dictionary.TryGet(NameToken.Create("D"), out var destination) ||
             destination is not (ArrayToken or IndirectReferenceToken)) return false;
@@ -247,10 +248,30 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         var hasAction = dictionary.TryGet(NameToken.Create("S"), out var action);
         if (hasAction && action is not NameToken { Data: "GoTo" }) return false;
         var hasType = dictionary.TryGet(NameToken.Create("Type"), out var type);
-        if (hasType && type is not NullToken && !(hasAction && type is NameToken { Data: "Action" })) return false;
+        if (hasType && type is not NullToken && !(hasAction && type is NameToken { Data: "Action" }) &&
+            !(allowIndirectNull && type is IndirectReferenceToken)) return false;
         var hasNext = dictionary.TryGet(NameToken.Create("Next"), out var next);
-        if (hasNext && next is not NullToken) return false;
+        if (hasNext && next is not NullToken && !(allowIndirectNull && next is IndirectReferenceToken)) return false;
         return dictionary.Data.Count == 1 + (hasAction ? 1 : 0) + (hasType ? 1 : 0) + (hasNext ? 1 : 0);
+    }
+
+    private bool OptionalNullsQualified(DictionaryToken dictionary, IndirectReference owner)
+        => (!dictionary.TryGet(NameToken.Create("Type"), out var type) || OriginalNullIfIndirect(type, owner)) &&
+           (!dictionary.TryGet(NameToken.Create("Next"), out var next) || OriginalNullIfIndirect(next, owner));
+
+    private bool OriginalNullIfIndirect(IToken value, IndirectReference owner)
+    {
+        if (value is not IndirectReferenceToken reference) return true;
+        if (reference.Data == owner || qualifyNullObject is null) return false;
+        Tick();
+        var source = readObject(reference.Data);
+        token.ThrowIfCancellationRequested();
+        // Missing objects or an additional reference are not positive null evidence.
+        if (source?.Number != reference.Data || source.Data is not NullToken) return false;
+        Tick();
+        var qualified = qualifyNullObject(reference.Data);
+        token.ThrowIfCancellationRequested();
+        return qualified;
     }
 
     private IToken? Destination(IndirectReference reference)
@@ -259,12 +280,12 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         var source = readObject(reference);
         token.ThrowIfCancellationRequested();
         if (source?.Number != reference) return null;
-        if (source.Data is DictionaryToken dictionary && SupportedDestinationDictionary(dictionary))
+        if (source.Data is DictionaryToken dictionary && SupportedDestinationDictionary(dictionary, allowIndirectNull: true))
         {
             Tick();
             var qualified = qualifyDictionary(reference, dictionary);
             token.ThrowIfCancellationRequested();
-            if (!qualified || !dictionary.TryGet(NameToken.Create("D"), out var value)) return null;
+            if (!qualified || !OptionalNullsQualified(dictionary, reference) || !dictionary.TryGet(NameToken.Create("D"), out var value)) return null;
             if (value is not IndirectReferenceToken arrayReference) return value;
             if (arrayReference.Data == reference || qualifyArray is null) return null;
             Tick();
