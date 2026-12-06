@@ -1,5 +1,19 @@
 # 命名目的地目标页事实共享前置
 
+## 第362条：目的地可选Type/Next的直接null（2026-12-06，已完成）
+
+接续第361条，实际读取PDF Reference第63页“字典项值为null等同省略”。只允许原始唯一键资格通过的直接Type null与Next null，适用于普通D字典或已支持GoTo字典；原始键仍完整保留并校验，重复/冲突键不能因最后值null而放行。非null Next、间接null、S null及未知属性继续未知。保留Type/Action需S/GoTo、完整目标页树、预算与取消资格。本项修正先前刻意保留的null语义缺口，不改变规则Partial状态。
+
+先24项真实红测（索引8、两规则各8），再实现与定向回归、限定自审、台账和独立提交。备份 `backups/pdf-destination-null-20261205/`，规范读取 `.artifacts/local-check/pdf-destination-null-helper-20261205/null-spec.log` 与进程回执；剩余80不变。
+
+2026-12-06恢复时核对确认：中断前失败补丁未修改生产代码，只有计划和业务红测已写入。补齐索引红测后24项全部失败，构建0/测试1；随后按固定D/S/Type/Next字段集合实现直接null省略，不跳过原始null字段扫描。旧Type/Next null负面夹具改为false，合法null由新增矩阵覆盖。
+
+核心559/559通过，三个项目构建0、零警告/错误、测试0。矩阵覆盖独立/内嵌、两命名空间、直接/间接D、普通D/GoTo以及Type/Next单独或组合null，每种组合检查正常页、缺页和错误generation。另覆盖重复/转义重复键、冲突后置null、同值不同原始位置、真实原始字节不是null、间接null、false、非null Next、S null、未知null属性和原始扫描预算。最终同构建8组直接业务100/100，与核心559合计659个唯一testId，全部计划方法执行、零失败/跳过，各组测试退出0；主代理限定只读自审完成，无子代理。本次回归和聚合存于20261206目录，原20261205备份及规范读取证据保留。
+
+最终程序集SHA256 `0efa66e6a3014459c281d8847556d226de34eb647b277785bac0cb62d7f632e0`，manifest `a87bbc25b9dc05e1d2c7ea108270ff2b068aa8c3870977cbe292a25c5227c925`，核心TRX `505fdcfe18e5fb6048df2376303c3b2c035c78ffcf9534244859e64944e204d5`。8个实现/测试/目录输入与manifest一致，inventory/sidecar单独核对；目录167条canonical `6d7de9cfa9fec50a8b7d6195c698b73e369f223179c23a8ae79938190fb03bed`，仅5102/5202说明和范围变化，状态/计数不变。PdfPig-v111、PDF-validator-v95；剩余80条。
+
+证据 `.artifacts/local-check/pdf-destination-null-{red,final,consumer-00至07}-20261206/`；聚合 `.artifacts/local-check/pdf-destination-null-helper-20261206/aggregate.json`，证据副本 `backups/pdf-destination-null-20261206/evidence/`。原始备份仍在 `backups/pdf-destination-null-20261205/`，规范读取来自20261205 helper并复制到本次证据目录。构建26/26、测试5/5受保护且停止；产物在回执核对后回收。验证为本机定向构建/测试，不代表全仓、成功NuGet restore或Formal资格；非null Next、间接null、S null、未知属性、内部导航、历史源及间接视图参数等继续留队。
+
 ## 第361条：GoTo动作形式的命名目的地字典（2026-12-05，已完成）
 
 接续第360条。实际读取归档PDF Reference1.7第584、648、654页：命名目标可使用GoTo动作字典，S必须为GoTo，可选Type若存在必须为Action；Next表示动作链。本项仅允许D、直接S/GoTo及可选直接Type/Action，D继续采用已资格化的直接或独立间接标准视图数组。独立与内嵌字典均须原始所有键唯一，内嵌值按所属对象精确路径定位；重复S/Type/D、Next（含null）、其他动作类型、间接S/Type、未知属性继续不推断。

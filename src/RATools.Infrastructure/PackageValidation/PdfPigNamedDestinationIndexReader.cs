@@ -242,12 +242,15 @@ internal sealed class PdfPigNamedDestinationIndexReader(Func<IndirectReference, 
         if (!dictionary.TryGet(NameToken.Create("D"), out var destination) ||
             destination is not (ArrayToken or IndirectReferenceToken)) return false;
         if (dictionary.Data.Count == 1) return true;
-        // PDF Reference pp. 584, 648 and 654: a GoTo action may serve as a
-        // named destination. No Next, remote file, or unknown attributes qualify.
-        if (!dictionary.TryGet(NameToken.Create("S"), out var action) || action is not NameToken { Data: "GoTo" }) return false;
-        if (dictionary.Data.Count == 2) return true;
-        return dictionary.Data.Count == 3 && dictionary.TryGet(NameToken.Create("Type"), out var type) &&
-            type is NameToken { Data: "Action" };
+        // PDF Reference pp. 63, 584, 648 and 654: original direct null optional
+        // entries mean omission. All raw keys still require unique qualification.
+        var hasAction = dictionary.TryGet(NameToken.Create("S"), out var action);
+        if (hasAction && action is not NameToken { Data: "GoTo" }) return false;
+        var hasType = dictionary.TryGet(NameToken.Create("Type"), out var type);
+        if (hasType && type is not NullToken && !(hasAction && type is NameToken { Data: "Action" })) return false;
+        var hasNext = dictionary.TryGet(NameToken.Create("Next"), out var next);
+        if (hasNext && next is not NullToken) return false;
+        return dictionary.Data.Count == 1 + (hasAction ? 1 : 0) + (hasType ? 1 : 0) + (hasNext ? 1 : 0);
     }
 
     private IToken? Destination(IndirectReference reference)

@@ -9,6 +9,143 @@ namespace RATools.Tests.PackageValidation;
 
 public sealed class PdfNamedDestinationIndexTests
 {
+    public static IEnumerable<object[]> NullOptionalDestinationCases()
+    {
+        foreach (var inline in new[] { false, true })
+            foreach (var byteString in new[] { false, true })
+                foreach (var indirectD in new[] { false, true })
+                    foreach (var action in new[] { false, true }) yield return [inline, byteString, indirectD, action];
+    }
+
+    [Theory]
+    [MemberData(nameof(NullOptionalDestinationCases))]
+    public void NamedNullOptionalAllFormsRetainExactPageEvidence(bool inline, bool byteString, bool indirectD, bool action)
+    {
+        string[] optional = action
+            ? ["/Type null", "/Next null", "/Ty#70e null /Ne#78t null", "/Type /Action /Next null"]
+            : ["/Type null", "/Next null", "/Ty#70e null /Ne#78t null"];
+        foreach (var entries in optional)
+            foreach (var page in new[] { "3 0 R", "99 0 R", "3 1 R" })
+            {
+                var array = "[" + page + " /XYZ null null 0]";
+                var number = (byteString ? 9 : 8) + (inline ? 0 : 1);
+                var destination = indirectD ? number + " 0 R" : array;
+                var dictionary = "<< " + entries + " /D " + destination + (action ? " /S /GoTo" : "") + " >>";
+                var index = Inspect(BuildGoToDictionary(dictionary, inline, byteString, indirectD ? [array] : []));
+                Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+                var missing = byteString ? index.MissingPageByteStrings : index.MissingPageNames;
+                if (page == "3 0 R") Assert.Empty(missing);
+                else Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(missing));
+            }
+    }
+
+    [Theory]
+    [InlineData("/Type null /Type null")]
+    [InlineData("/Type /Other /Type null")]
+    [InlineData("/Type null /Ty#70e null")]
+    [InlineData("/Next null /Next null")]
+    [InlineData("/Next << /S /GoTo /D [3 0 R /Fit] >> /Next null")]
+    [InlineData("/Next null /Ne#78t null")]
+    [InlineData("/Type 11 0 R")]
+    [InlineData("/Next 11 0 R")]
+    [InlineData("/Type false")]
+    [InlineData("/Next false")]
+    [InlineData("/Next []")]
+    [InlineData("/Next << /S /GoTo /D [3 0 R /Fit] >>")]
+    [InlineData("/S null /Type null /Next null")]
+    [InlineData("/S /GoToR /Type null")]
+    [InlineData("/Custom null")]
+    [InlineData("/F null")]
+    [InlineData("/Type /Action")]
+    [InlineData("/D null /Next null")]
+    public void NamedNullOptionalUnqualifiedFieldsNeverAuthorizeMissingPage(string entries)
+    {
+        foreach (var inline in new[] { false, true })
+            foreach (var byteString in new[] { false, true })
+            {
+                var dictionary = "<< /D [99 0 R /Fit] " + entries + " >>";
+                var index = Inspect(BuildGoToDictionary(dictionary, inline, byteString, "null", "null", "null", "null"));
+                Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+                Assert.Empty(byteString ? index.MissingPageByteStrings : index.MissingPageNames);
+            }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NamedNullOptionalSameValueCannotBorrowAnotherRawLocation(bool duplicateFirst)
+    {
+        const string valid = "<< /S /GoTo /D [99 0 R /Fit] /Type null /Next null >>";
+        const string duplicate = "<< /S /GoTo /D [99 0 R /Fit] /Type null /Type null /Next null >>";
+        var first = duplicateFirst ? duplicate : valid;
+        var second = duplicateFirst ? valid : duplicate;
+        var names = Inspect(Build("/Dests 7 0 R", "<< /A " + first + " /B " + second + " >>"));
+        Assert.True(names.NamesComplete);
+        Assert.Equal(duplicateFirst ? "B" : "A", Assert.Single(names.MissingPageNames));
+        var strings = Inspect(Build("/Names 7 0 R", "<< /Dests 8 0 R >>", "<< /Names [(A) " + first + " (B) " + second + "] >>"));
+        Assert.True(strings.ByteStringsComplete);
+        Assert.Equal(duplicateFirst ? "42" : "41", Assert.Single(strings.MissingPageByteStrings));
+    }
+
+    [Theory]
+    [InlineData("null", true)]
+    [InlineData("8 0 R", false)]
+    [InlineData("false", false)]
+    public void NamedNullOptionalOriginalBytesMustActuallyContainNull(string value, bool expected)
+    {
+        var raw = "7 0 obj\n<< /Target << /D [99 0 R /Fit] /Type " + value + " >> >>\nendobj\n8 0 obj\nnull\nendobj\n";
+        const string parsed = "<< /Target << /D [99 0 R /Fit] /Type null >> >>";
+        var scanner = new CoreTokenScanner(new MemoryInputBytes(System.Text.Encoding.ASCII.GetBytes(parsed)), new StackDepthGuard(64), useLenientParsing: false);
+        Assert.True(scanner.MoveNext());
+        var owner = Assert.IsType<DictionaryToken>(scanner.CurrentToken);
+        var inline = Assert.IsType<DictionaryToken>(owner.Data["Target"]);
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(raw));
+        stream.Position = 1;
+        var original = new PdfPigNullActivationReader(stream, new(), () => { }, CancellationToken.None);
+        Assert.Equal(expected, original.CheckInlineDictionary(new(7, 0), new(XrefLocation.File(0), new(7, 0), owner), "Target", null, inline));
+        Assert.Equal(1, stream.Position);
+    }
+
+    [Fact]
+    public void NamedNullOptionalFieldsConsumeOriginalWorkBudget()
+    {
+        using var stream = new MemoryStream(BuildGoToDictionary("<< /D [99 0 R /Fit] /Type null /Next null >>", true, false));
+        using var document = PdfDocument.Open(stream);
+        PdfNamedDestinationIndex Read(int work)
+        {
+            var remaining = work;
+            var original = new PdfPigNullActivationReader(stream, new(), () =>
+            {
+                if (remaining-- <= 0) throw new PdfInspectionLimitException("null-optionals-budget");
+            }, CancellationToken.None);
+            return new PdfPigNamedDestinationIndexReader(document.Structure.GetObject, (_, _) => true,
+                new(), CancellationToken.None, _ => false, qualifyInlineDictionary: (owner, key, index, expected) =>
+                    original.CheckInlineDictionary(owner, document.Structure.GetObject(owner), key, index, expected))
+                .Read(document.Structure.Trailer.Root, document.Structure.Catalog.CatalogDictionary);
+        }
+        var sufficient = Enumerable.Range(1, 128).First(work => Read(work).MissingPageNames.Count == 1);
+        var limited = Read(sufficient - 1);
+        Assert.True(limited.NamesComplete);
+        Assert.Empty(limited.MissingPageNames);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void NamedDestinationNullOptionalsRetainMissingPage(bool inline, bool byteString, bool action)
+    {
+        var dictionary = "<< /D [99 0 R /Fit] /Type null /Next null " + (action ? "/S /GoTo" : "") + " >>";
+        var index = Inspect(BuildGoToDictionary(dictionary, inline, byteString));
+        Assert.True(byteString ? index.ByteStringsComplete : index.NamesComplete);
+        Assert.Equal(byteString ? "4D697373696E67" : "Missing", Assert.Single(byteString ? index.MissingPageByteStrings : index.MissingPageNames));
+    }
+
     public static IEnumerable<object[]> GoToDestinationCases()
     {
         foreach (var inline in new[] { false, true })
@@ -43,9 +180,9 @@ public sealed class PdfNamedDestinationIndexTests
     [InlineData("/S 11 0 R")]
     [InlineData("/Type /Action")]
     [InlineData("/S /GoTo /Type /Other")]
-    [InlineData("/S /GoTo /Type null")]
+    [InlineData("/S /GoTo /Type false")]
     [InlineData("/S /GoTo /Type 11 0 R")]
-    [InlineData("/S /GoTo /Next null")]
+    [InlineData("/S /GoTo /Next false")]
     [InlineData("/S /GoTo /Next << /S /GoTo /D [3 0 R /Fit] >>")]
     [InlineData("/S /GoTo /F (other.pdf)")]
     [InlineData("/S /GoTo /Custom true")]
